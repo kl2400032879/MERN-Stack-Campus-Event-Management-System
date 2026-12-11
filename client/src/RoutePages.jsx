@@ -497,6 +497,10 @@ export function RegisterPage() {
       footer={<>Already have an account? <Link to="/login">Log in <ArrowRight size={14} /></Link></>}
     >
       <form className="auth-form" onSubmit={handleSubmit}>
+        <div className="form-row">
+          <FormField id="first-name" label="First name" autoComplete="given-name" placeholder="First name" maxLength={50} required />
+          <FormField id="last-name" label="Last name" autoComplete="family-name" placeholder="Last name" maxLength={50} required />
+        </div>
         <FormField
           id="register-email"
           label="Student email"
@@ -508,19 +512,14 @@ export function RegisterPage() {
           disabled={otpSent || sendingOtp || verifyingOtp || submitting}
           required
         />
-        {!registrationToken && (
+        {!otpSent && (
           <button
             className="button button-primary auth-submit"
             type="button"
             onClick={handleSendOtp}
-            disabled={sendingOtp || verifyingOtp || submitting || !email.trim()
-              || (otpSent && resendSecondsRemaining > 0)}
+            disabled={sendingOtp || verifyingOtp || submitting || !email.trim()}
           >
-            {sendingOtp
-              ? 'Sending code…'
-              : otpSent
-                ? 'Resend Verification Code'
-                : 'Send Verification Code'}
+            {sendingOtp ? 'Sending code…' : 'Send Verification Code'}
           </button>
         )}
         {otpSent && !registrationToken && (
@@ -548,12 +547,20 @@ export function RegisterPage() {
                 : ''}
             </p>
             <button
-              className="button button-secondary auth-submit"
+              className="button button-primary auth-submit"
               type="button"
               onClick={handleVerifyOtp}
               disabled={sendingOtp || verifyingOtp || submitting || code.length !== 6 || otpSecondsRemaining === 0}
             >
               {verifyingOtp ? 'Verifying…' : 'Verify Email'}
+            </button>
+            <button
+              className="button button-secondary auth-submit"
+              type="button"
+              onClick={handleSendOtp}
+              disabled={sendingOtp || verifyingOtp || submitting || resendSecondsRemaining > 0}
+            >
+              {sendingOtp ? 'Sending code…' : 'Resend Verification Code'}
             </button>
           </>
         )}
@@ -569,10 +576,6 @@ export function RegisterPage() {
               >
                 Change email
               </button>
-            </div>
-            <div className="form-row">
-              <FormField id="first-name" label="First name" autoComplete="given-name" placeholder="First name" maxLength={50} required />
-              <FormField id="last-name" label="Last name" autoComplete="family-name" placeholder="Last name" maxLength={50} required />
             </div>
             <FormField
               id="register-password"
