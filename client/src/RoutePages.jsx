@@ -516,7 +516,11 @@ export function RegisterPage() {
             disabled={sendingOtp || verifyingOtp || submitting || !email.trim()
               || (otpSent && resendSecondsRemaining > 0)}
           >
-            {sendingOtp ? 'Sending code…' : otpSent ? 'Resend OTP' : 'Send OTP'}
+            {sendingOtp
+              ? 'Sending code…'
+              : otpSent
+                ? 'Resend Verification Code'
+                : 'Send Verification Code'}
           </button>
         )}
         {otpSent && !registrationToken && (
@@ -549,7 +553,7 @@ export function RegisterPage() {
               onClick={handleVerifyOtp}
               disabled={sendingOtp || verifyingOtp || submitting || code.length !== 6 || otpSecondsRemaining === 0}
             >
-              {verifyingOtp ? 'Verifying…' : 'Verify OTP'}
+              {verifyingOtp ? 'Verifying…' : 'Verify Email'}
             </button>
           </>
         )}
