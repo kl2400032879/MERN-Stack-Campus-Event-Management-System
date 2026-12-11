@@ -30,6 +30,9 @@ const verificationResendCooldownMs = 60 * 1000
 const maxVerificationAttempts = 5
 const verificationSendWindowMs = 60 * 60 * 1000
 const maxVerificationSendsPerWindow = 5
+const smtpFailureBackoffBaseMs = 30 * 1000
+const smtpFailureBackoffMaxMs = 5 * 60 * 1000
+const sendWindowVersion = 2
 const registrationTokenLifetimeMs = 10 * 60 * 1000
 const otpCleanupDelayMs = 24 * 60 * 60 * 1000
 const registrationPurpose = 'registration'
@@ -101,6 +104,58 @@ function verificationPendingResponse(response, status = 202) {
   return response.status(status).json({
     message: 'If an unverified account exists and a new code is available, we will email it.',
   })
+}
+
+function dateTime(value) {
+  const timestamp = value instanceof Date ? value.getTime() : Date.parse(value)
+  return Number.isFinite(timestamp) ? timestamp : null
+}
+
+function getOtpRetryAfterSeconds(challenge, now) {
+  const nowTime = now.getTime()
+  let retryUntil = nowTime
+
+  if (challenge?.lastDeliveryFailedAt) {
+    const retryAfter = dateTime(challenge.retryAfterAt)
+    if (retryAfter !== null
+      && retryAfter > nowTime
+      && retryAfter - nowTime <= smtpFailureBackoffMaxMs) {
+      retryUntil = Math.max(retryUntil, retryAfter)
+    }
+  } else {
+    const lastSentAt = dateTime(challenge?.lastSentAt)
+    if (lastSentAt !== null && lastSentAt <= nowTime + verificationResendCooldownMs) {
+      const cooldownUntil = lastSentAt + verificationResendCooldownMs
+      if (cooldownUntil > nowTime) retryUntil = Math.max(retryUntil, cooldownUntil)
+    }
+  }
+
+  const windowStartedAt = dateTime(challenge?.sendWindowStartedAt)
+  if (Number(challenge?.sendCount) >= maxVerificationSendsPerWindow
+    && windowStartedAt !== null
+    && windowStartedAt <= nowTime
+    && nowTime < windowStartedAt + verificationSendWindowMs) {
+    retryUntil = Math.max(retryUntil, windowStartedAt + verificationSendWindowMs)
+  }
+
+  return retryUntil > nowTime
+    ? Math.max(1, Math.ceil((retryUntil - nowTime) / 1000))
+    : 0
+}
+
+function otpRateLimitResponse(response, retryAfterSeconds) {
+  response.set('Retry-After', String(retryAfterSeconds))
+  return response.status(429).json({
+    error: { message: 'Please wait before requesting another verification code.' },
+    retryAfterSeconds,
+  })
+}
+
+async function findCurrentOtpChallenge(emailOtpModel, email) {
+  return emailOtpModel.findOne({
+    email,
+    purpose: registrationPurpose,
+  }).select('lastSentAt sendWindowStartedAt sendCount sendWindowVersion deliveryFailureCount lastDeliveryFailedAt retryAfterAt')
 }
 
 export function createAuthRouter({
@@ -216,22 +271,33 @@ export function createAuthRouter({
       email,
       purpose: registrationPurpose,
     }).select('+otpHash +registrationTokenHash')
+    const legacyChallenge = existingChallenge
+      && existingChallenge.sendWindowVersion !== sendWindowVersion
+    const previousWindowStart = dateTime(existingChallenge?.sendWindowStartedAt)
     const sendWindowExpired = !existingChallenge
-      || now.getTime() - existingChallenge.sendWindowStartedAt.getTime() >= verificationSendWindowMs
-    const resendBefore = new Date(now.getTime() - verificationResendCooldownMs)
+      || legacyChallenge
+      || previousWindowStart === null
+      || previousWindowStart > now.getTime()
+      || now.getTime() - previousWindowStart >= verificationSendWindowMs
 
-    if (existingChallenge?.lastSentAt > resendBefore
-      || (!sendWindowExpired && existingChallenge.sendCount >= maxVerificationSendsPerWindow)) {
-      return response.status(429).json({
-        error: { message: 'Please wait before requesting another verification code.' },
-      })
+    if (existingChallenge && !legacyChallenge) {
+      const retryAfterSeconds = getOtpRetryAfterSeconds(existingChallenge, now)
+      if (retryAfterSeconds > 0) {
+        return otpRateLimitResponse(response, retryAfterSeconds)
+      }
     }
 
     const code = generateCode()
     const currentWindowStart = sendWindowExpired
       ? now
       : existingChallenge.sendWindowStartedAt
-    const sendCount = sendWindowExpired ? 1 : existingChallenge.sendCount + 1
+    const previousSendCount = sendWindowExpired
+      ? 0
+      : Number(existingChallenge.sendCount || 0)
+    const sendCount = previousSendCount + 1
+    const previousFailureCount = legacyChallenge
+      ? 0
+      : Number(existingChallenge?.deliveryFailureCount || 0)
     const update = {
       $set: {
         otpHash: hashRegistrationOtp(email, registrationPurpose, code),
@@ -240,6 +306,7 @@ export function createAuthRouter({
         lastSentAt: now,
         sendWindowStartedAt: currentWindowStart,
         sendCount,
+        sendWindowVersion,
         cleanupAt: new Date(now.getTime() + otpCleanupDelayMs),
       },
       $unset: {
@@ -247,12 +314,29 @@ export function createAuthRouter({
         registrationTokenHash: 1,
         registrationTokenExpiresAt: 1,
         consumedAt: 1,
+        lastDeliveryFailedAt: 1,
+        retryAfterAt: 1,
       },
       $setOnInsert: { email, purpose: registrationPurpose },
     }
-    const filter = existingChallenge
-      ? { _id: existingChallenge._id, lastSentAt: existingChallenge.lastSentAt }
-      : { email, purpose: registrationPurpose }
+    const filter = { email, purpose: registrationPurpose }
+    if (existingChallenge) {
+      Object.assign(filter, {
+        _id: existingChallenge._id,
+        lastSentAt: existingChallenge.lastSentAt,
+      })
+      for (const field of [
+        'sendCount',
+        'sendWindowVersion',
+        'deliveryFailureCount',
+        'retryAfterAt',
+        'lastDeliveryFailedAt',
+      ]) {
+        filter[field] = existingChallenge[field] === undefined
+          ? { $exists: false }
+          : existingChallenge[field]
+      }
+    }
     let challenge
     try {
       challenge = await emailOtpModel.findOneAndUpdate(filter, update, {
@@ -262,35 +346,71 @@ export function createAuthRouter({
       })
     } catch (error) {
       if (isDuplicateKeyError(error)) {
-        return response.status(429).json({
-          error: { message: 'Please wait before requesting another verification code.' },
-        })
+        const currentChallenge = await findCurrentOtpChallenge(emailOtpModel, email)
+        const retryAfterSeconds = getOtpRetryAfterSeconds(currentChallenge, now) || 1
+        return otpRateLimitResponse(response, retryAfterSeconds)
       }
       throw error
     }
     if (!challenge) {
-      return response.status(429).json({
-        error: { message: 'Please wait before requesting another verification code.' },
-      })
+      const currentChallenge = await findCurrentOtpChallenge(emailOtpModel, email)
+      const retryAfterSeconds = getOtpRetryAfterSeconds(currentChallenge, now) || 1
+      return otpRateLimitResponse(response, retryAfterSeconds)
     }
 
     try {
       await sendVerificationCode(email, code)
     } catch (error) {
+      const failureCount = Math.min(previousFailureCount + 1, 16)
+      const failureBackoffMs = Math.min(
+        smtpFailureBackoffMaxMs,
+        smtpFailureBackoffBaseMs * (2 ** (failureCount - 1)),
+      )
+      const retryAfterAt = new Date(now.getTime() + failureBackoffMs)
       try {
         await emailOtpModel.updateOne({
           _id: challenge._id,
           lastSentAt: now,
+          sendWindowVersion,
         }, {
-          $unset: { otpHash: 1, otpExpiresAt: 1 },
+          $set: {
+            sendCount: previousSendCount,
+            deliveryFailureCount: failureCount,
+            lastDeliveryFailedAt: now,
+            retryAfterAt,
+          },
+          $unset: {
+            otpHash: 1,
+            otpExpiresAt: 1,
+            verifiedAt: 1,
+            registrationTokenHash: 1,
+            registrationTokenExpiresAt: 1,
+            consumedAt: 1,
+          },
         })
       } catch {
-        console.error('Could not invalidate an OTP after email delivery failed.')
+        console.error('Could not invalidate an OTP or apply email failure backoff.')
       }
       logSmtpFailure(error, { sensitiveValues: [email, code] })
+      const retryAfterSeconds = Math.ceil(failureBackoffMs / 1000)
+      response.set('Retry-After', String(retryAfterSeconds))
       return response.status(503).json({
         error: { message: 'Verification email could not be sent. Check SMTP configuration and try again later.' },
+        retryAfterSeconds,
       })
+    }
+
+    try {
+      await emailOtpModel.updateOne({
+        _id: challenge._id,
+        lastSentAt: now,
+        sendWindowVersion,
+      }, {
+        $set: { deliveryFailureCount: 0 },
+        $unset: { lastDeliveryFailedAt: 1, retryAfterAt: 1 },
+      })
+    } catch {
+      console.error('Could not reset the OTP email failure backoff after delivery.')
     }
 
     return genericResponse()

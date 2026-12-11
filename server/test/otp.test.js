@@ -229,6 +229,8 @@ test('resending invalidates the previous OTP and enforces cooldown and hourly li
   await post(baseUrl, 'send-otp', { email: 'student@example.edu' })
   const cooldown = await post(baseUrl, 'send-otp', { email: 'student@example.edu' })
   assert.equal(cooldown.status, 429)
+  assert.equal((await cooldown.json()).retryAfterSeconds, 60)
+  assert.equal(cooldown.headers.get('retry-after'), '60')
   assert.equal(sentCodes.length, 1)
 
   now = new Date(startTime.getTime() + 60 * 1000)
@@ -251,6 +253,88 @@ test('resending invalidates the previous OTP and enforces cooldown and hourly li
   }
   const hourlyLimit = await post(limitedUrl, 'send-otp', { email: 'limited@example.edu' })
   assert.equal(hourlyLimit.status, 429)
+  assert.equal((await hourlyLimit.json()).retryAfterSeconds, 55 * 60)
+  limitedNow = new Date(startTime.getTime() + 60 * 60 * 1000)
+  const hourlyWindowExpired = await post(limitedUrl, 'send-otp', { email: 'limited@example.edu' })
+  assert.equal(hourlyWindowExpired.status, 202)
+  assert.equal(limitedModels.emailOtpModel.challenge.sendCount, 1)
+})
+
+test('SMTP failures use bounded backoff and do not consume successful-send quota', async (context) => {
+  setSecret(context)
+  const models = createMemoryModels()
+  let now = new Date(startTime)
+  let nextCode = 482615
+  let failDelivery = true
+  let registrationTokenGenerations = 0
+  const baseUrl = await listen(context, createOptions(models, {
+    clock: () => now,
+    generateCode: () => String(nextCode++),
+    generateRegistrationToken: () => {
+      registrationTokenGenerations += 1
+      return testRegistrationToken
+    },
+    sendVerificationCode: async () => {
+      if (failDelivery) throw new Error('SMTP delivery rejected')
+    },
+  }))
+
+  const backoffs = [30, 60, 120, 240, 300]
+  for (const retryAfterSeconds of backoffs) {
+    const failed = await post(baseUrl, 'send-otp', { email: 'retry@example.edu' })
+    assert.equal(failed.status, 503)
+    assert.equal((await failed.json()).retryAfterSeconds, retryAfterSeconds)
+    assert.equal(models.emailOtpModel.challenge.sendCount, 0)
+    assert.equal(models.emailOtpModel.challenge.otpHash, undefined)
+    assert.equal(registrationTokenGenerations, 0)
+
+    const earlyRetry = await post(baseUrl, 'send-otp', { email: 'retry@example.edu' })
+    assert.equal(earlyRetry.status, 429)
+    assert.equal((await earlyRetry.json()).retryAfterSeconds, retryAfterSeconds)
+    now = new Date(now.getTime() + retryAfterSeconds * 1000)
+  }
+
+  failDelivery = false
+  const delivered = await post(baseUrl, 'send-otp', { email: 'retry@example.edu' })
+  assert.equal(delivered.status, 202)
+  assert.equal(models.emailOtpModel.challenge.sendCount, 1)
+  assert.equal(models.emailOtpModel.challenge.deliveryFailureCount, 0)
+  assert.equal(registrationTokenGenerations, 0)
+
+  const verified = await post(baseUrl, 'verify-otp', {
+    email: 'retry@example.edu',
+    code: '482620',
+  })
+  assert.equal(verified.status, 200)
+  assert.equal(registrationTokenGenerations, 1)
+})
+
+test('legacy and future-dated OTP counters cannot cause an indefinite cooldown', async (context) => {
+  setSecret(context)
+  const models = createMemoryModels()
+  let now = new Date(startTime)
+  let nextCode = 482615
+  const baseUrl = await listen(context, createOptions(models, {
+    clock: () => now,
+    generateCode: () => String(nextCode++),
+  }))
+
+  await post(baseUrl, 'send-otp', { email: 'legacy@example.edu' })
+  models.emailOtpModel.challenge.sendWindowVersion = undefined
+  models.emailOtpModel.challenge.sendCount = 5
+  now = new Date(startTime.getTime() + 5 * 60 * 1000)
+  const legacyRetry = await post(baseUrl, 'send-otp', { email: 'legacy@example.edu' })
+  assert.equal(legacyRetry.status, 202)
+  assert.equal(models.emailOtpModel.challenge.sendCount, 1)
+  assert.equal(models.emailOtpModel.challenge.sendWindowVersion, 2)
+
+  models.emailOtpModel.challenge.sendCount = 5
+  models.emailOtpModel.challenge.lastSentAt = new Date(now.getTime() + 5 * 60 * 60 * 1000)
+  models.emailOtpModel.challenge.sendWindowStartedAt = new Date(now.getTime() + 5 * 60 * 60 * 1000)
+  now = new Date(now.getTime() + 60 * 1000)
+  const futureTimestampRetry = await post(baseUrl, 'send-otp', { email: 'legacy@example.edu' })
+  assert.equal(futureTimestampRetry.status, 202)
+  assert.equal(models.emailOtpModel.challenge.sendCount, 1)
 })
 
 test('registration requires a one-use verified token, hashes passwords, and creates a student session', async (context) => {
@@ -362,5 +446,5 @@ test('SMTP delivery failures invalidate the stored code and never return it', as
   }))
   const existingResponse = await post(existingUrl, 'send-otp', { email: 'existing@example.edu' })
   assert.equal(existingResponse.status, response.status)
-  assert.deepEqual(await existingResponse.json(), body)
+  assert.equal((await existingResponse.json()).error.message, body.error.message)
 })

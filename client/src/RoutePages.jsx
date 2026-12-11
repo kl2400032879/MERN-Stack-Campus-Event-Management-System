@@ -32,6 +32,16 @@ function PageIntro({ eyebrow, title, description }) {
   )
 }
 
+function getOtpRetryAfterSeconds(error) {
+  const bodySeconds = Number(error.response?.data?.retryAfterSeconds)
+  if (Number.isFinite(bodySeconds) && bodySeconds > 0) return Math.ceil(bodySeconds)
+
+  const headerSeconds = Number(error.response?.headers?.['retry-after'])
+  return Number.isFinite(headerSeconds) && headerSeconds > 0
+    ? Math.ceil(headerSeconds)
+    : 0
+}
+
 export function EventsPage() {
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
@@ -390,10 +400,17 @@ export function RegisterPage() {
   const navigate = useNavigate()
 
   useEffect(() => {
-    if (!otpSent || registrationToken) return undefined
-    const timer = window.setInterval(() => setClockNow(Date.now()), 1000)
+    if (registrationToken) return undefined
+    const timerEnd = Math.max(resendAvailableAt, otpSent ? otpExpiresAt : 0)
+    if (!timerEnd || timerEnd <= Date.now()) return undefined
+
+    const timer = window.setInterval(() => {
+      const now = Date.now()
+      setClockNow(now)
+      if (now >= timerEnd) window.clearInterval(timer)
+    }, 1000)
     return () => window.clearInterval(timer)
-  }, [otpSent, registrationToken])
+  }, [otpSent, otpExpiresAt, registrationToken, resendAvailableAt])
 
   const otpSecondsRemaining = Math.max(0, Math.ceil((otpExpiresAt - clockNow) / 1000))
   const resendSecondsRemaining = Math.max(0, Math.ceil((resendAvailableAt - clockNow) / 1000))
@@ -412,6 +429,17 @@ export function RegisterPage() {
       setClockNow(Date.now())
       setMessage(result.message)
     } catch (error) {
+      const retryAfterSeconds = getOtpRetryAfterSeconds(error)
+      if (retryAfterSeconds > 0) {
+        const now = Date.now()
+        setResendAvailableAt(now + retryAfterSeconds * 1000)
+        setClockNow(now)
+      }
+      if (error.response?.status === 503) {
+        setOtpSent(false)
+        setCode('')
+        setOtpExpiresAt(0)
+      }
       setErrorMessage(getApiErrorMessage(error, 'Could not send a verification code. Please try again.'))
     } finally {
       setSendingOtp(false)
@@ -509,7 +537,7 @@ export function RegisterPage() {
           placeholder="you@college.edu"
           value={email}
           onChange={(event) => setEmail(event.target.value)}
-          disabled={otpSent || sendingOtp || verifyingOtp || submitting}
+          disabled={otpSent || sendingOtp || verifyingOtp || submitting || resendSecondsRemaining > 0}
           required
         />
         {!otpSent && (
@@ -517,10 +545,17 @@ export function RegisterPage() {
             className="button button-primary auth-submit"
             type="button"
             onClick={handleSendOtp}
-            disabled={sendingOtp || verifyingOtp || submitting || !email.trim()}
+            disabled={sendingOtp || verifyingOtp || submitting || !email.trim() || resendSecondsRemaining > 0}
           >
-            {sendingOtp ? 'Sending code…' : 'Send Verification Code'}
+            {sendingOtp
+              ? 'Sending code…'
+              : resendSecondsRemaining > 0
+                ? `Try again in ${resendSecondsRemaining}s`
+                : 'Send Verification Code'}
           </button>
+        )}
+        {!otpSent && resendSecondsRemaining > 0 && (
+          <p className="otp-timer" role="status">You can request another code in {resendSecondsRemaining}s.</p>
         )}
         {otpSent && !registrationToken && (
           <>

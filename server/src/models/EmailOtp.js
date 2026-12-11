@@ -37,11 +37,18 @@ const emailOtpSchema = new mongoose.Schema({
   },
   sendCount: {
     type: Number,
-    default: 1,
-    min: 1,
+    default: 0,
+    min: 0,
     required: true,
   },
+  sendWindowVersion: Number,
   verifiedAt: Date,
+  deliveryFailureCount: {
+    type: Number,
+    min: 0,
+  },
+  lastDeliveryFailedAt: Date,
+  retryAfterAt: Date,
   registrationTokenHash: {
     type: String,
     select: false,
