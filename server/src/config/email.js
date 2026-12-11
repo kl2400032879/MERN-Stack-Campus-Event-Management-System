@@ -47,6 +47,7 @@ function sanitizeDiagnosticText(value, sensitiveValues) {
   return safeText
     .replace(/\b\d{6}\b/g, '[redacted]')
     .replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[redacted-email]')
     .replace(/\b(password|pass|token|otp|secret|api[-_ ]?key)\s*[:=]\s*["']?[^,\s;"']+/gi, '$1=[redacted]')
 }
 
@@ -69,7 +70,6 @@ export function logSmtpFailure(error, {
     responseCode: Number.isInteger(error?.responseCode)
       ? error.responseCode
       : safeText(error?.responseCode),
-    response: safeText(error?.response || error?.message),
   }
 
   console.error('CampusConnect verification email delivery failed.', diagnostics)
@@ -101,6 +101,10 @@ export function createVerificationMailer({
             <p style="margin:0;color:#706779;font-size:13px;line-height:1.6">If you did not request this code, you can safely ignore this email.</p>
           </div>
         </div>`,
+    })
+    console.info('CampusConnect SMTP sendMail resolved.', {
+      messageId: result?.messageId ?? null,
+      acceptedCount: Array.isArray(result?.accepted) ? result.accepted.length : 0,
     })
     const accepted = Array.isArray(result?.accepted)
       && result.accepted.some((recipient) => String(recipient).toLowerCase() === to.toLowerCase())

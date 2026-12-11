@@ -65,6 +65,38 @@ test('verification email is sent through SMTP with the generated code', async ()
   assert.match(message.html, /482615/)
 })
 
+test('successful SMTP sends log only message id and accepted recipient count', async (context) => {
+  const originalInfo = console.info
+  const logged = []
+  console.info = (...values) => logged.push(values)
+  context.after(() => {
+    console.info = originalInfo
+  })
+
+  const mailer = createVerificationMailer({
+    env: smtpEnv,
+    transportFactory: () => ({
+      sendMail: async () => ({
+        messageId: '<opaque-message-id>',
+        accepted: ['student@example.test'],
+      }),
+    }),
+  })
+
+  await mailer('student@example.test', '482615')
+
+  assert.equal(logged.length, 1)
+  assert.equal(logged[0][0], 'CampusConnect SMTP sendMail resolved.')
+  assert.deepEqual(logged[0][1], {
+    messageId: '<opaque-message-id>',
+    acceptedCount: 1,
+  })
+  const output = JSON.stringify(logged)
+  assert.equal(output.includes('student@example.test'), false)
+  assert.equal(output.includes('482615'), false)
+  assert.equal(output.includes(smtpEnv.SMTP_PASSWORD), false)
+})
+
 test('verification email fails when SMTP does not accept the recipient', async () => {
   const mailer = createVerificationMailer({
     env: smtpEnv,
@@ -118,7 +150,7 @@ test('SMTP diagnostics include Nodemailer details while redacting credentials an
   assert.match(output, /EAUTH/)
   assert.match(output, /AUTH PLAIN/)
   assert.match(output, /535/)
-  assert.match(output, /Authentication failed/)
+  assert.equal(Object.hasOwn(logged[0][1], 'response'), false)
   for (const sensitiveValue of [
     smtpEnv.SMTP_USER,
     smtpEnv.SMTP_PASSWORD,

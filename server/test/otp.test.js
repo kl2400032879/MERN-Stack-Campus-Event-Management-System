@@ -159,6 +159,62 @@ test('send-otp validates email, sends only for eligible addresses, and stores on
   assert.equal(sent.length, 1)
 })
 
+test('send-otp logs accepted and skipped outcomes without sensitive request data', async (context) => {
+  setSecret(context)
+  const originalInfo = console.info
+  const logged = []
+  console.info = (...values) => logged.push(values)
+  context.after(() => {
+    console.info = originalInfo
+  })
+
+  const newUserModels = createMemoryModels()
+  let sendCalls = 0
+  const newUserUrl = await listen(context, createOptions(newUserModels, {
+    sendVerificationCode: async () => {
+      sendCalls += 1
+    },
+  }))
+  const acceptedResponse = await post(newUserUrl, 'send-otp', { email: 'new-student@example.edu' })
+  assert.equal(acceptedResponse.status, 202)
+
+  const existingUserModels = createMemoryModels()
+  existingUserModels.userModel.users.push({ _id: 'existing', email: 'existing@example.edu' })
+  let verifyCalls = 0
+  const existingUserUrl = await listen(context, createOptions(existingUserModels, {
+    verifyEmailTransport: async () => {
+      verifyCalls += 1
+    },
+    sendVerificationCode: async () => {
+      sendCalls += 1
+    },
+  }))
+  const skippedResponse = await post(existingUserUrl, 'send-otp', { email: 'existing@example.edu' })
+  assert.equal(skippedResponse.status, 202)
+  assert.equal(sendCalls, 1)
+  assert.equal(verifyCalls, 1)
+
+  const events = logged
+    .filter(([message]) => message === 'CampusConnect OTP request.')
+    .map(([, fields]) => fields)
+  assert.deepEqual(events.map(({ event, outcome }) => [event, outcome]), [
+    ['request_started', undefined],
+    ['send_verification_code_reached', undefined],
+    ['final_outcome', 'accepted'],
+    ['request_started', undefined],
+    ['final_outcome', 'skipped'],
+  ])
+  const output = JSON.stringify(logged)
+  for (const sensitiveValue of [
+    'new-student@example.edu',
+    'existing@example.edu',
+    '482615',
+    testRegistrationToken,
+  ]) {
+    assert.equal(output.includes(sensitiveValue), false)
+  }
+})
+
 test('verify-otp rejects wrong, expired, repeated and over-attempt codes', async (context) => {
   setSecret(context)
   const models = createMemoryModels()
@@ -409,10 +465,14 @@ test('SMTP delivery failures invalidate the stored code and never return it', as
   setSecret(context)
   const models = createMemoryModels()
   const originalError = console.error
+  const originalInfo = console.info
   const logged = []
+  const infoLogged = []
   console.error = (...values) => logged.push(values)
+  console.info = (...values) => infoLogged.push(values)
   context.after(() => {
     console.error = originalError
+    console.info = originalInfo
   })
   const baseUrl = await listen(context, createOptions(models, {
     sendVerificationCode: async () => {
@@ -436,6 +496,16 @@ test('SMTP delivery failures invalidate the stored code and never return it', as
   assert.match(diagnosticOutput, /535/)
   assert.equal(diagnosticOutput.includes('482615'), false)
   assert.equal(diagnosticOutput.includes('private-token'), false)
+  assert.deepEqual(
+    infoLogged
+      .filter(([message]) => message === 'CampusConnect OTP request.')
+      .map(([, fields]) => fields),
+    [
+      { event: 'request_started' },
+      { event: 'send_verification_code_reached' },
+      { event: 'final_outcome', outcome: 'failed' },
+    ],
+  )
 
   const existingModels = createMemoryModels()
   existingModels.userModel.users.push({ _id: 'existing', email: 'existing@example.edu' })

@@ -106,6 +106,13 @@ function verificationPendingResponse(response, status = 202) {
   })
 }
 
+function logOtpRequestEvent(event, outcome) {
+  console.info('CampusConnect OTP request.', {
+    event,
+    ...(outcome ? { outcome } : {}),
+  })
+}
+
 function dateTime(value) {
   const timestamp = value instanceof Date ? value.getTime() : Date.parse(value)
   return Number.isFinite(timestamp) ? timestamp : null
@@ -243,9 +250,10 @@ export function createAuthRouter({
     return response.status(201).json({ user: serializeUser(user) })
   })
 
-  authRouter.post('/send-otp', async (request, response) => {
+  async function handleSendOtp(request, response) {
     const email = isObject(request.body) ? normalizeEmail(request.body.email) : ''
     if (!isValidEmail(email)) {
+      logOtpRequestEvent('final_outcome', 'failed')
       return response.status(400).json({ error: { message: 'Provide a valid email address.' } })
     }
 
@@ -259,10 +267,12 @@ export function createAuthRouter({
         await verifyEmailTransport()
       } catch (error) {
         logSmtpFailure(error, { sensitiveValues: [email] })
+        logOtpRequestEvent('final_outcome', 'failed')
         return response.status(503).json({
           error: { message: 'Verification email could not be sent. Check SMTP configuration and try again later.' },
         })
       }
+      logOtpRequestEvent('final_outcome', 'skipped')
       return genericResponse()
     }
 
@@ -283,6 +293,7 @@ export function createAuthRouter({
     if (existingChallenge && !legacyChallenge) {
       const retryAfterSeconds = getOtpRetryAfterSeconds(existingChallenge, now)
       if (retryAfterSeconds > 0) {
+        logOtpRequestEvent('final_outcome', 'skipped')
         return otpRateLimitResponse(response, retryAfterSeconds)
       }
     }
@@ -348,6 +359,7 @@ export function createAuthRouter({
       if (isDuplicateKeyError(error)) {
         const currentChallenge = await findCurrentOtpChallenge(emailOtpModel, email)
         const retryAfterSeconds = getOtpRetryAfterSeconds(currentChallenge, now) || 1
+        logOtpRequestEvent('final_outcome', 'skipped')
         return otpRateLimitResponse(response, retryAfterSeconds)
       }
       throw error
@@ -355,10 +367,12 @@ export function createAuthRouter({
     if (!challenge) {
       const currentChallenge = await findCurrentOtpChallenge(emailOtpModel, email)
       const retryAfterSeconds = getOtpRetryAfterSeconds(currentChallenge, now) || 1
+      logOtpRequestEvent('final_outcome', 'skipped')
       return otpRateLimitResponse(response, retryAfterSeconds)
     }
 
     try {
+      logOtpRequestEvent('send_verification_code_reached')
       await sendVerificationCode(email, code)
     } catch (error) {
       const failureCount = Math.min(previousFailureCount + 1, 16)
@@ -392,6 +406,7 @@ export function createAuthRouter({
         console.error('Could not invalidate an OTP or apply email failure backoff.')
       }
       logSmtpFailure(error, { sensitiveValues: [email, code] })
+      logOtpRequestEvent('final_outcome', 'failed')
       const retryAfterSeconds = Math.ceil(failureBackoffMs / 1000)
       response.set('Retry-After', String(retryAfterSeconds))
       return response.status(503).json({
@@ -413,7 +428,18 @@ export function createAuthRouter({
       console.error('Could not reset the OTP email failure backoff after delivery.')
     }
 
+    logOtpRequestEvent('final_outcome', 'accepted')
     return genericResponse()
+  }
+
+  authRouter.post('/send-otp', async (request, response) => {
+    logOtpRequestEvent('request_started')
+    try {
+      return await handleSendOtp(request, response)
+    } catch (error) {
+      logOtpRequestEvent('final_outcome', 'failed')
+      throw error
+    }
   })
 
   authRouter.post('/verify-otp', async (request, response) => {
