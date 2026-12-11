@@ -2,70 +2,60 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   createVerificationMailer,
-  getSmtpConfig,
-  logSmtpFailure,
-  verifySmtpConnection,
+  getResendConfig,
+  verifyEmailProviderConfiguration,
 } from '../src/config/email.js'
 
-const smtpEnv = {
-  SMTP_HOST: 'smtp.example.test',
-  SMTP_PORT: '587',
-  SMTP_SECURE: 'false',
-  SMTP_USER: 'campusconnect-test',
-  SMTP_PASSWORD: 'test-only-password',
-  SMTP_FROM: 'CampusConnect <no-reply@example.test>',
+const resendEnv = {
+  RESEND_API_KEY: 're_test_only_key',
+  RESEND_FROM: 'CampusConnect <onboarding@resend.dev>',
 }
 
-test('SMTP configuration requires complete, valid settings', () => {
-  assert.throws(() => getSmtpConfig({}), /SMTP_HOST.*SMTP_PASSWORD/)
-  assert.throws(() => getSmtpConfig({ ...smtpEnv, SMTP_PORT: 'not-a-port' }), /SMTP_HOST/)
-  assert.deepEqual(getSmtpConfig(smtpEnv), {
-    host: 'smtp.example.test',
-    port: 587,
-    secure: false,
-    user: 'campusconnect-test',
-    password: 'test-only-password',
-    from: 'CampusConnect <no-reply@example.test>',
+test('Resend configuration requires an API key and sender', () => {
+  assert.throws(() => getResendConfig({}), /RESEND_API_KEY and RESEND_FROM/)
+  assert.throws(() => getResendConfig({ ...resendEnv, RESEND_API_KEY: ' ' }), /RESEND_API_KEY/)
+  assert.deepEqual(getResendConfig(resendEnv), {
+    apiKey: resendEnv.RESEND_API_KEY,
+    from: resendEnv.RESEND_FROM,
   })
+
+  assert.equal(verifyEmailProviderConfiguration({ env: resendEnv }), undefined)
 })
 
-test('verification email is sent through SMTP with the generated code', async () => {
-  let transportOptions
-  let message
+test('verification email is sent through Resend and returns its message ID', async () => {
+  let request
+  let factoryKey
   const mailer = createVerificationMailer({
-    env: smtpEnv,
-    transportFactory: (options) => {
-      transportOptions = options
+    env: resendEnv,
+    resendFactory: (apiKey) => {
+      factoryKey = apiKey
       return {
-        sendMail: async (value) => {
-          message = value
-          return { accepted: [value.to] }
+        emails: {
+          send: async (value) => {
+            request = value
+            return { data: { id: 'resend-message-id' }, error: null }
+          },
         },
       }
     },
   })
 
-  await mailer('student@example.test', '482615')
+  const messageId = await mailer('student@example.test', '482615')
 
-  assert.equal(transportOptions.host, 'smtp.example.test')
-  assert.equal(transportOptions.port, 587)
-  assert.equal(transportOptions.secure, false)
-  assert.equal(transportOptions.requireTLS, true)
-  assert.deepEqual(transportOptions.auth, {
-    user: 'campusconnect-test',
-    pass: 'test-only-password',
-  })
-  assert.equal(message.to, 'student@example.test')
-  assert.equal(message.from, smtpEnv.SMTP_FROM)
-  assert.match(message.text, /482615/)
-  assert.match(message.text, /5 minutes/)
-  assert.match(message.text, /Never share/)
-  assert.match(message.html, /CampusConnect/)
-  assert.match(message.html, /5 minutes/)
-  assert.match(message.html, /482615/)
+  assert.equal(factoryKey, resendEnv.RESEND_API_KEY)
+  assert.equal(messageId, 'resend-message-id')
+  assert.equal(request.from, resendEnv.RESEND_FROM)
+  assert.equal(request.to, 'student@example.test')
+  assert.equal(request.subject, 'Verify your CampusConnect email')
+  assert.match(request.text, /482615/)
+  assert.match(request.text, /5 minutes/)
+  assert.match(request.text, /Never share/)
+  assert.match(request.html, /CampusConnect/)
+  assert.match(request.html, /5 minutes/)
+  assert.match(request.html, /482615/)
 })
 
-test('successful SMTP sends log only message id and accepted recipient count', async (context) => {
+test('successful Resend logs contain only a request event and message ID', async (context) => {
   const originalInfo = console.info
   const logged = []
   console.info = (...values) => logged.push(values)
@@ -74,120 +64,32 @@ test('successful SMTP sends log only message id and accepted recipient count', a
   })
 
   const mailer = createVerificationMailer({
-    env: smtpEnv,
-    transportFactory: () => ({
-      sendMail: async () => ({
-        messageId: '<opaque-message-id>',
-        accepted: ['student@example.test'],
-      }),
-    }),
-  })
-
-  await mailer('student@example.test', '482615')
-
-  assert.equal(logged.length, 2)
-  assert.equal(logged[0][0], 'CampusConnect SMTP transporter created.')
-  assert.deepEqual(logged[0][1], {
-    host: 'smtp.example.test',
-    port: 587,
-    secure: false,
-  })
-  assert.equal(logged[1][0], 'CampusConnect SMTP sendMail resolved.')
-  assert.deepEqual(logged[1][1], {
-    messageId: '<opaque-message-id>',
-    acceptedCount: 1,
-  })
-  const output = JSON.stringify(logged)
-  assert.equal(output.includes('student@example.test'), false)
-  assert.equal(output.includes('482615'), false)
-  assert.equal(output.includes(smtpEnv.SMTP_PASSWORD), false)
-})
-
-test('transporter diagnostics expose safe settings and sendMail uses that transporter', async (context) => {
-  const originalInfo = console.info
-  const logged = []
-  console.info = (...values) => logged.push(values)
-  context.after(() => {
-    console.info = originalInfo
-  })
-
-  let transportOptions
-  let createdTransport
-  let sendMailThis
-  const mailer = createVerificationMailer({
-    env: smtpEnv,
-    transportFactory: (options) => {
-      transportOptions = options
-      createdTransport = {
-        async sendMail(message) {
-          sendMailThis = this
-          return {
-            messageId: '<opaque-message-id>',
-            accepted: [message.to],
-          }
-        },
-      }
-      return createdTransport
-    },
-  })
-
-  await mailer('student@example.test', '482615')
-
-  assert.equal(transportOptions.host, 'smtp.example.test')
-  assert.equal(transportOptions.port, 587)
-  assert.equal(transportOptions.secure, false)
-  assert.equal(transportOptions.auth.user, smtpEnv.SMTP_USER)
-  assert.equal(transportOptions.auth.pass, smtpEnv.SMTP_PASSWORD)
-  assert.equal(sendMailThis, createdTransport)
-
-  const transportLog = logged.find(([message]) => message === 'CampusConnect SMTP transporter created.')
-  assert.deepEqual(transportLog[1], {
-    host: 'smtp.example.test',
-    port: 587,
-    secure: false,
-  })
-  const logs = JSON.stringify(logged)
-  for (const sensitiveValue of [
-    smtpEnv.SMTP_USER,
-    smtpEnv.SMTP_PASSWORD,
-    smtpEnv.SMTP_FROM,
-    'student@example.test',
-    '482615',
-  ]) {
-    assert.equal(logs.includes(sensitiveValue), false)
-  }
-})
-
-test('verification email fails when SMTP does not accept the recipient', async () => {
-  const mailer = createVerificationMailer({
-    env: smtpEnv,
-    transportFactory: () => ({
-      sendMail: async () => ({ accepted: [], rejected: ['student@example.test'] }),
-    }),
-  })
-
-  await assert.rejects(mailer('student@example.test', '482615'), /did not accept/)
-})
-
-test('SMTP verification uses the configured transport without exposing credentials', async () => {
-  let verified = false
-  const host = await verifySmtpConnection({
-    env: { ...smtpEnv, SMTP_PORT: '465', SMTP_SECURE: 'true' },
-    transportFactory: (options) => ({
-      verify: async () => {
-        assert.equal(options.secure, true)
-        assert.equal(options.requireTLS, false)
-        assert.equal(options.auth.pass, 'test-only-password')
-        verified = true
+    env: resendEnv,
+    resendFactory: () => ({
+      emails: {
+        send: async () => ({ data: { id: 'resend-message-id' }, error: null }),
       },
     }),
   })
 
-  assert.equal(host, 'smtp.example.test')
-  assert.equal(verified, true)
+  await mailer('student@example.test', '482615')
+
+  assert.deepEqual(logged, [
+    ['CampusConnect Resend request started.'],
+    ['CampusConnect Resend request accepted.', { messageId: 'resend-message-id' }],
+  ])
+  const output = JSON.stringify(logged)
+  for (const sensitiveValue of [
+    resendEnv.RESEND_API_KEY,
+    resendEnv.RESEND_FROM,
+    'student@example.test',
+    '482615',
+  ]) {
+    assert.equal(output.includes(sensitiveValue), false)
+  }
 })
 
-test('SMTP diagnostics include Nodemailer details while redacting credentials and OTP data', (context) => {
+test('Resend rejected responses throw a sanitized error and log safe diagnostics', async (context) => {
   const originalError = console.error
   const logged = []
   console.error = (...values) => logged.push(values)
@@ -195,29 +97,121 @@ test('SMTP diagnostics include Nodemailer details while redacting credentials an
     console.error = originalError
   })
 
-  logSmtpFailure(Object.assign(new Error('Authentication failed'), {
-    name: 'Error',
-    code: 'EAUTH',
-    command: 'AUTH PLAIN',
-    responseCode: 535,
-    response: `535 Authentication failed for ${smtpEnv.SMTP_USER}; password=${smtpEnv.SMTP_PASSWORD}; otp=482615; token=private-token`,
-  }), {
-    env: smtpEnv,
-    sensitiveValues: ['482615'],
+  const mailer = createVerificationMailer({
+    env: resendEnv,
+    resendFactory: () => ({
+      emails: {
+        send: async () => ({
+          data: null,
+          error: Object.assign(new Error(
+            `Rejected recipient student@example.test; key=${resendEnv.RESEND_API_KEY}; otp=482615`,
+          ), {
+            name: 'validation_error',
+            code: 'invalid_email',
+            statusCode: 422,
+          }),
+        }),
+      },
+    }),
   })
 
-  assert.equal(logged.length, 1)
-  const output = JSON.stringify(logged[0])
-  assert.match(output, /EAUTH/)
-  assert.match(output, /AUTH PLAIN/)
-  assert.match(output, /535/)
-  assert.equal(Object.hasOwn(logged[0][1], 'response'), false)
+  await assert.rejects(
+    mailer('student@example.test', '482615'),
+    (error) => error.message === 'Verification email delivery failed.',
+  )
+
+  const output = JSON.stringify(logged)
+  assert.match(output, /validation_error/)
+  assert.match(output, /invalid_email/)
+  assert.match(output, /422/)
   for (const sensitiveValue of [
-    smtpEnv.SMTP_USER,
-    smtpEnv.SMTP_PASSWORD,
+    resendEnv.RESEND_API_KEY,
+    resendEnv.RESEND_FROM,
+    'student@example.test',
     '482615',
-    'private-token',
   ]) {
     assert.equal(output.includes(sensitiveValue), false)
   }
+  assert.equal(output.includes('Rejected recipient'), false)
+})
+
+test('Resend API exceptions are logged safely and rethrown as sanitized errors', async (context) => {
+  const originalError = console.error
+  const logged = []
+  console.error = (...values) => logged.push(values)
+  context.after(() => {
+    console.error = originalError
+  })
+
+  const mailer = createVerificationMailer({
+    env: resendEnv,
+    resendFactory: () => ({
+      emails: {
+        send: async () => {
+          throw Object.assign(new Error(
+            `Connection error for student@example.test; api_key=${resendEnv.RESEND_API_KEY}; code=482615`,
+          ), {
+            name: 'ResendError',
+            code: 'api_error',
+            statusCode: 503,
+          })
+        },
+      },
+    }),
+  })
+
+  await assert.rejects(
+    mailer('student@example.test', '482615'),
+    (error) => error.message === 'Verification email delivery failed.',
+  )
+
+  const output = JSON.stringify(logged)
+  assert.match(output, /ResendError/)
+  assert.match(output, /api_error/)
+  assert.match(output, /503/)
+  for (const sensitiveValue of [
+    resendEnv.RESEND_API_KEY,
+    resendEnv.RESEND_FROM,
+    'student@example.test',
+    '482615',
+  ]) {
+    assert.equal(output.includes(sensitiveValue), false)
+  }
+  assert.equal(output.includes('Connection error'), false)
+})
+
+test('Resend responses without a message ID fail safely', async (context) => {
+  const originalError = console.error
+  const logged = []
+  console.error = (...values) => logged.push(values)
+  context.after(() => {
+    console.error = originalError
+  })
+
+  const mailer = createVerificationMailer({
+    env: resendEnv,
+    resendFactory: () => ({
+      emails: { send: async () => ({ data: null, error: null }) },
+    }),
+  })
+
+  await assert.rejects(
+    mailer('student@example.test', '482615'),
+    (error) => error.message === 'Verification email delivery failed.',
+  )
+  assert.equal(JSON.stringify(logged).includes('student@example.test'), false)
+  assert.equal(JSON.stringify(logged).includes('482615'), false)
+})
+
+test('invalid OTP values are rejected before calling Resend', async () => {
+  let sendCalls = 0
+  const mailer = createVerificationMailer({
+    env: resendEnv,
+    resendFactory: () => ({
+      emails: { send: async () => { sendCalls += 1 } },
+    }),
+  })
+
+  await assert.rejects(mailer('student@example.test', 'not-an-otp'), /six digits/)
+  assert.equal(sendCalls, 0)
 })

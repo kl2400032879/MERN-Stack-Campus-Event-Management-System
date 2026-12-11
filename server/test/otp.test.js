@@ -123,7 +123,7 @@ function createOptions(models, overrides = {}) {
     generateCode: () => '482615',
     generateRegistrationToken: () => testRegistrationToken,
     sendVerificationCode: async () => {},
-    verifyEmailTransport: async () => {},
+    verifyEmailProvider: async () => {},
     ...overrides,
   }
 }
@@ -182,7 +182,7 @@ test('send-otp logs accepted and skipped outcomes without sensitive request data
   existingUserModels.userModel.users.push({ _id: 'existing', email: 'existing@example.edu' })
   let verifyCalls = 0
   const existingUserUrl = await listen(context, createOptions(existingUserModels, {
-    verifyEmailTransport: async () => {
+    verifyEmailProvider: async () => {
       verifyCalls += 1
     },
     sendVerificationCode: async () => {
@@ -316,7 +316,7 @@ test('resending invalidates the previous OTP and enforces cooldown and hourly li
   assert.equal(limitedModels.emailOtpModel.challenge.sendCount, 1)
 })
 
-test('SMTP failures use bounded backoff and do not consume successful-send quota', async (context) => {
+test('email provider failures use bounded backoff and do not consume successful-send quota', async (context) => {
   setSecret(context)
   const models = createMemoryModels()
   let now = new Date(startTime)
@@ -331,7 +331,7 @@ test('SMTP failures use bounded backoff and do not consume successful-send quota
       return testRegistrationToken
     },
     sendVerificationCode: async () => {
-      if (failDelivery) throw new Error('SMTP delivery rejected')
+      if (failDelivery) throw new Error('email delivery rejected')
     },
   }))
 
@@ -461,7 +461,7 @@ test('registration requires a one-use verified token, hashes passwords, and crea
   assert.equal((await login.json()).user.role, 'student')
 })
 
-test('SMTP delivery failures invalidate the stored code and never return it', async (context) => {
+test('email delivery failures invalidate the stored code and never return it', async (context) => {
   setSecret(context)
   const models = createMemoryModels()
   const originalError = console.error
@@ -476,11 +476,10 @@ test('SMTP delivery failures invalidate the stored code and never return it', as
   })
   const baseUrl = await listen(context, createOptions(models, {
     sendVerificationCode: async () => {
-      throw Object.assign(new Error('test SMTP failure with private details'), {
-        code: 'EAUTH',
-        command: 'AUTH PLAIN',
-        responseCode: 535,
-        response: '535 Authentication failed; otp=482615; token=private-token',
+      throw Object.assign(new Error('test email failure with private details'), {
+        code: 'rate_limit_exceeded',
+        statusCode: 429,
+        response: 'otp=482615; token=private-token',
       })
     },
   }))
@@ -491,9 +490,8 @@ test('SMTP delivery failures invalidate the stored code and never return it', as
   assert.equal(JSON.stringify(body).includes('482615'), false)
   assert.equal(models.emailOtpModel.challenge.otpHash, undefined)
   const diagnosticOutput = JSON.stringify(logged)
-  assert.match(diagnosticOutput, /EAUTH/)
-  assert.match(diagnosticOutput, /AUTH PLAIN/)
-  assert.match(diagnosticOutput, /535/)
+  assert.match(diagnosticOutput, /rate_limit_exceeded/)
+  assert.match(diagnosticOutput, /429/)
   assert.equal(diagnosticOutput.includes('482615'), false)
   assert.equal(diagnosticOutput.includes('private-token'), false)
   assert.deepEqual(
@@ -510,8 +508,8 @@ test('SMTP delivery failures invalidate the stored code and never return it', as
   const existingModels = createMemoryModels()
   existingModels.userModel.users.push({ _id: 'existing', email: 'existing@example.edu' })
   const existingUrl = await listen(context, createOptions(existingModels, {
-    verifyEmailTransport: async () => {
-      throw new Error('test SMTP verification failure with private details')
+    verifyEmailProvider: async () => {
+      throw new Error('test email provider configuration failure with private details')
     },
   }))
   const existingResponse = await post(existingUrl, 'send-otp', { email: 'existing@example.edu' })

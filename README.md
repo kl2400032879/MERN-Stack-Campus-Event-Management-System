@@ -16,7 +16,7 @@ events and review participant lists.
 ## Stack
 
 - Client: React, Vite, React Router, Axios, and Lucide React.
-- Server: Node.js, Express, Mongoose, MongoDB, bcryptjs, JWT, and Nodemailer.
+- Server: Node.js, Express, Mongoose, MongoDB, bcryptjs, JWT, and Resend.
 - Tests: Node.js built-in test runner and stubbed model/API tests.
 
 ## Project structure
@@ -27,11 +27,11 @@ client/
   src/auth/         Cookie-backed session state
   src/              Landing page, student pages, and admin dashboard
 server/
-  src/config/       Database, authentication, and SMTP configuration
+  src/config/       Database, authentication, and email delivery configuration
   src/middleware/   Authentication and role authorization
   src/models/       User, email OTP, event, and registration schemas
   src/routes/       Feature routes, validation, and controller handlers
-  src/scripts/      Admin seed and SMTP verification commands
+  src/scripts/      Admin seed command
   test/             HTTP, model, and seed tests
 ```
 
@@ -71,12 +71,8 @@ Create `server/.env` from `server/.env.example`, then replace the placeholders:
 | `ADMIN_NAME` | Seed only | Name for the explicitly seeded administrator |
 | `ADMIN_EMAIL` | Seed only | Email for the explicitly seeded administrator |
 | `ADMIN_PASSWORD` | Seed only | Strong seed password; set only when creating the admin |
-| `SMTP_HOST` | Student signup | SMTP server hostname |
-| `SMTP_PORT` | Student signup | SMTP port, commonly `587` or `465` |
-| `SMTP_SECURE` | Student signup | `true` for implicit TLS (usually port `465`); `false` for STARTTLS (usually port `587`) |
-| `SMTP_USER` | Student signup | SMTP account username |
-| `SMTP_PASSWORD` | Student signup | SMTP credential or provider-specific app password |
-| `SMTP_FROM` | Student signup | Sender name and email address |
+| `RESEND_API_KEY` | Student signup | Resend API key |
+| `RESEND_FROM` | Student signup | Sender authorized by Resend |
 
 URL-encode reserved characters in the MongoDB password (for example, `@` as
 `%40`). Never commit `server/.env`, credentials, or production data.
@@ -84,16 +80,11 @@ The client accepts `VITE_API_BASE_URL` in `client/.env`; it uses
 `http://localhost:5000/api` only in development when the variable is unset.
 Production builds must use a public HTTPS API URL ending in `/api`.
 Copy `client/.env.example` to `client/.env` if you need to change that URL.
-Configure SMTP values in `server/.env` before using student signup. The sample
-values in `.env.example` are placeholders and will not deliver email. Check the
-SMTP connection without sending a message:
-
-```sh
-npm run smtp:verify --prefix server
-```
-
-Keep the SMTP credential in the local environment file or deployment secret
-store; never put it in client configuration or commit it.
+Configure `RESEND_API_KEY` and `RESEND_FROM` in `server/.env` before using
+student signup. The sample uses Resend's `onboarding@resend.dev` test sender,
+which can deliver only to the Resend account owner's email until a custom
+domain is verified. Keep the API key in the local environment file or backend
+secret store; never put it in client configuration or commit it.
 
 Start the API and frontend in separate terminals:
 
@@ -126,7 +117,7 @@ arrangement. The frontend sends credentialed requests. Admin-only API
 operations enforce the role on the server, not just in the client.
 
 Before registration, `POST /api/auth/send-otp` sends a cryptographically
-random six-digit code through Gmail SMTP. The code is HMAC-hashed in the
+random six-digit code through the Resend API. The code is HMAC-hashed in the
 `EmailOtp` collection, expires after five minutes, permits five verification
 attempts, and can be resent once per minute (up to five sends per hour for an
 email). MongoDB TTL cleanup removes expired challenge records later; every
@@ -141,15 +132,17 @@ Responses never return OTPs, password hashes, or stored challenge hashes.
 
 The send response deliberately uses the same generic message for registered
 and eligible email addresses to reduce account enumeration. For eligible
-addresses it is returned only after SMTP accepts the recipient. The frontend
+addresses it is returned only after Resend accepts the request. This does not
+guarantee inbox delivery. The frontend
 shows the OTP form, expiry countdown, resend cooldown, and account fields only
 after verification. `POST /api/auth/verify-email` and
 `POST /api/auth/resend-verification` remain for pending legacy accounts and
 email changes; email changes continue to sign out and require verification.
 
-Use `/register` to demonstrate the new flow. Configure Gmail with a Google
-App Password in the private `server/.env` or backend secret store; never use
-your Gmail account password or put SMTP values in frontend variables.
+Use `/register` to demonstrate the new flow. Configure the Resend API key in
+the private `server/.env` or backend secret store; never put email provider
+credentials in frontend variables. The test sender only delivers to the Resend
+account owner's email until a custom domain is verified.
 See [API_DOCUMENTATION.md](./API_DOCUMENTATION.md) for request and response
 shapes, and [PROJECT_AUDIT_REPORT.md](./PROJECT_AUDIT_REPORT.md) for the
 verified implementation and remaining external checks.
@@ -206,7 +199,7 @@ React pages
   -> Node.js + Express app (CORS, JSON parsing, cookies, centralized errors)
        -> feature routes and authentication/role middleware
             -> Mongoose models -> MongoDB Atlas
-       -> Nodemailer SMTP transport -> SMTP provider -> student's email inbox
+       -> Resend API -> student's email inbox
 ```
 
 The React app never connects directly to MongoDB. Express validates requests,
@@ -249,7 +242,7 @@ tests against the configured production database.
 - Password reset is not implemented.
 - Admin seeding requires explicit local environment values and is not exposed
   through public signup.
-- SMTP delivery, Atlas network access, and browser workflows must be checked
+- Resend delivery, Atlas network access, and browser workflows must be checked
   with the deployment-specific configuration.
 - Consider adding automated browser end-to-end tests, IP-based rate limiting,
   and operational monitoring before production deployment.
@@ -263,7 +256,7 @@ Work in this development history included:
 2. Implementing and testing MongoDB models, authentication, and server-side
    role checks.
 3. Implementing event registration, capacity handling, admin event workflows,
-   client integration, and SMTP email verification, then running the commands
+   client integration, and Resend email verification, then running the commands
    listed above.
 
 ## Project walkthrough for an assessment
@@ -283,7 +276,7 @@ React context. `server/src/middleware/auth.js` verifies the token and
 `requireRole` protects admin APIs. Admins are created only with the seed
 command, not public signup.
 
-Demonstration: configure SMTP and an isolated database, open `/register`,
+Demonstration: configure Resend and an isolated database, open `/register`,
 retrieve the code from the test inbox, verify it on the registration page, and
 complete the remaining account fields. Then show that the created student can
 log in. Separately sign in at `/admin/login` with an admin account created
@@ -351,9 +344,9 @@ the event starts.
    deployed API without hardcoding the server address in every request.
 7. **How does signup email verification work?**
    Express generates a short-lived code, stores only an HMAC hash and sends the
-   code using Nodemailer over SMTP. The user must verify it before login; the
+   code using the Resend API. The user must verify it before login; the
    server limits attempts and resend frequency.
 8. **What remains before production deployment?**
-   Verify SMTP delivery, add browser end-to-end coverage and broader rate
+   Verify Resend delivery, add browser end-to-end coverage and broader rate
    limiting, and verify HTTPS, CORS, and Atlas network access for the actual
    deployment environment.

@@ -16,8 +16,8 @@ import {
 } from '../config/auth.js'
 import {
   createVerificationMailer,
-  logSmtpFailure,
-  verifySmtpConnection,
+  logEmailDeliveryFailure,
+  verifyEmailProviderConfiguration,
 } from '../config/email.js'
 import { authenticate } from '../middleware/auth.js'
 import { EmailOtp } from '../models/EmailOtp.js'
@@ -30,8 +30,8 @@ const verificationResendCooldownMs = 60 * 1000
 const maxVerificationAttempts = 5
 const verificationSendWindowMs = 60 * 60 * 1000
 const maxVerificationSendsPerWindow = 5
-const smtpFailureBackoffBaseMs = 30 * 1000
-const smtpFailureBackoffMaxMs = 5 * 60 * 1000
+const emailFailureBackoffBaseMs = 30 * 1000
+const emailFailureBackoffMaxMs = 5 * 60 * 1000
 const sendWindowVersion = 2
 const registrationTokenLifetimeMs = 10 * 60 * 1000
 const otpCleanupDelayMs = 24 * 60 * 60 * 1000
@@ -126,7 +126,7 @@ function getOtpRetryAfterSeconds(challenge, now) {
     const retryAfter = dateTime(challenge.retryAfterAt)
     if (retryAfter !== null
       && retryAfter > nowTime
-      && retryAfter - nowTime <= smtpFailureBackoffMaxMs) {
+      && retryAfter - nowTime <= emailFailureBackoffMaxMs) {
       retryUntil = Math.max(retryUntil, retryAfter)
     }
   } else {
@@ -169,7 +169,7 @@ export function createAuthRouter({
   userModel = User,
   emailOtpModel = EmailOtp,
   sendVerificationCode = createVerificationMailer(),
-  verifyEmailTransport = verifySmtpConnection,
+  verifyEmailProvider = verifyEmailProviderConfiguration,
   clock = () => new Date(),
   generateCode = () => String(randomInt(100000, 1000000)),
   generateRegistrationToken = () => randomBytes(32).toString('base64url'),
@@ -264,12 +264,12 @@ export function createAuthRouter({
     })
     if (await userModel.exists({ email })) {
       try {
-        await verifyEmailTransport()
+        await verifyEmailProvider()
       } catch (error) {
-        logSmtpFailure(error, { sensitiveValues: [email] })
+        logEmailDeliveryFailure(error, { sensitiveValues: [email] })
         logOtpRequestEvent('final_outcome', 'failed')
         return response.status(503).json({
-          error: { message: 'Verification email could not be sent. Check SMTP configuration and try again later.' },
+          error: { message: 'Verification email could not be sent. Check email provider configuration and try again later.' },
         })
       }
       logOtpRequestEvent('final_outcome', 'skipped')
@@ -377,8 +377,8 @@ export function createAuthRouter({
     } catch (error) {
       const failureCount = Math.min(previousFailureCount + 1, 16)
       const failureBackoffMs = Math.min(
-        smtpFailureBackoffMaxMs,
-        smtpFailureBackoffBaseMs * (2 ** (failureCount - 1)),
+        emailFailureBackoffMaxMs,
+        emailFailureBackoffBaseMs * (2 ** (failureCount - 1)),
       )
       const retryAfterAt = new Date(now.getTime() + failureBackoffMs)
       try {
@@ -405,12 +405,12 @@ export function createAuthRouter({
       } catch {
         console.error('Could not invalidate an OTP or apply email failure backoff.')
       }
-      logSmtpFailure(error, { sensitiveValues: [email, code] })
+      logEmailDeliveryFailure(error, { sensitiveValues: [email, code] })
       logOtpRequestEvent('final_outcome', 'failed')
       const retryAfterSeconds = Math.ceil(failureBackoffMs / 1000)
       response.set('Retry-After', String(retryAfterSeconds))
       return response.status(503).json({
-        error: { message: 'Verification email could not be sent. Check SMTP configuration and try again later.' },
+        error: { message: 'Verification email could not be sent. Check email provider configuration and try again later.' },
         retryAfterSeconds,
       })
     }
@@ -610,9 +610,9 @@ export function createAuthRouter({
       } catch {
         console.error('Could not reset the email verification resend timer.')
       }
-      logSmtpFailure(error, { sensitiveValues: [email, code] })
+      logEmailDeliveryFailure(error, { sensitiveValues: [email, code] })
       return response.status(503).json({
-        error: { message: 'Verification email could not be sent. Check SMTP configuration and retry.' },
+        error: { message: 'Verification email could not be sent. Check email provider configuration and retry.' },
         verificationRequired: true,
         email,
       })
@@ -712,11 +712,11 @@ export function createAuthRouter({
         } catch {
           console.error('Could not reset the email verification resend timer.')
         }
-        logSmtpFailure(error, {
+        logEmailDeliveryFailure(error, {
           sensitiveValues: [request.user.email, verificationCode],
         })
         return response.status(503).json({
-          error: { message: 'Verification email could not be sent. Check SMTP configuration and retry.' },
+          error: { message: 'Verification email could not be sent. Check email provider configuration and retry.' },
           verificationRequired: true,
           email: request.user.email,
         })
