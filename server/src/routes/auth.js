@@ -14,7 +14,11 @@ import {
   createSessionToken,
   getJwtSecret,
 } from '../config/auth.js'
-import { createVerificationMailer, verifySmtpConnection } from '../config/email.js'
+import {
+  createVerificationMailer,
+  logSmtpFailure,
+  verifySmtpConnection,
+} from '../config/email.js'
 import { authenticate } from '../middleware/auth.js'
 import { EmailOtp } from '../models/EmailOtp.js'
 import { User } from '../models/User.js'
@@ -198,7 +202,8 @@ export function createAuthRouter({
     if (await userModel.exists({ email })) {
       try {
         await verifyEmailTransport()
-      } catch {
+      } catch (error) {
+        logSmtpFailure(error, { sensitiveValues: [email] })
         return response.status(503).json({
           error: { message: 'Verification email could not be sent. Check SMTP configuration and try again later.' },
         })
@@ -271,7 +276,7 @@ export function createAuthRouter({
 
     try {
       await sendVerificationCode(email, code)
-    } catch {
+    } catch (error) {
       try {
         await emailOtpModel.updateOne({
           _id: challenge._id,
@@ -282,7 +287,7 @@ export function createAuthRouter({
       } catch {
         console.error('Could not invalidate an OTP after email delivery failed.')
       }
-      console.error('CampusConnect verification email delivery failed.')
+      logSmtpFailure(error, { sensitiveValues: [email, code] })
       return response.status(503).json({
         error: { message: 'Verification email could not be sent. Check SMTP configuration and try again later.' },
       })
@@ -450,7 +455,7 @@ export function createAuthRouter({
 
     try {
       await sendVerificationCode(email, code)
-    } catch {
+    } catch (error) {
       try {
         await userModel.updateOne(
           { _id: updatedUser._id, emailVerified: false },
@@ -459,7 +464,7 @@ export function createAuthRouter({
       } catch {
         console.error('Could not reset the email verification resend timer.')
       }
-      console.error('CampusConnect verification email delivery failed.')
+      logSmtpFailure(error, { sensitiveValues: [email, code] })
       return response.status(503).json({
         error: { message: 'Verification email could not be sent. Check SMTP configuration and retry.' },
         verificationRequired: true,
@@ -552,7 +557,7 @@ export function createAuthRouter({
       response.clearCookie(authCookieName, authCookieOptions())
       try {
         await sendVerificationCode(request.user.email, verificationCode)
-      } catch {
+      } catch (error) {
         try {
           await userModel.updateOne(
             { _id: request.user._id, emailVerified: false },
@@ -561,7 +566,9 @@ export function createAuthRouter({
         } catch {
           console.error('Could not reset the email verification resend timer.')
         }
-        console.error('CampusConnect verification email delivery failed.')
+        logSmtpFailure(error, {
+          sensitiveValues: [request.user.email, verificationCode],
+        })
         return response.status(503).json({
           error: { message: 'Verification email could not be sent. Check SMTP configuration and retry.' },
           verificationRequired: true,

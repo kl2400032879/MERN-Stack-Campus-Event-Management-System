@@ -1,6 +1,6 @@
 import dotenv from 'dotenv'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { verifySmtpConnection } from '../config/email.js'
+import { logSmtpFailure, verifySmtpConnection } from '../config/email.js'
 
 export async function verifySmtp() {
   const host = await verifySmtpConnection()
@@ -13,7 +13,8 @@ async function main() {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  main().catch(() => {
+  main().catch((error) => {
+    logSmtpFailure(error)
     console.error('SMTP connection failed. Check the SMTP settings and provider app-password requirements.')
     process.exitCode = 1
   })

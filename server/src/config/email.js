@@ -34,6 +34,47 @@ function buildTransport(config, transportFactory) {
   })
 }
 
+function sanitizeDiagnosticText(value, sensitiveValues) {
+  if (typeof value !== 'string' || !value) return undefined
+
+  let safeText = value.replace(/[\r\n\t]+/g, ' ').slice(0, 500)
+  for (const sensitiveValue of sensitiveValues) {
+    if (typeof sensitiveValue === 'string' && sensitiveValue) {
+      safeText = safeText.split(sensitiveValue).join('[redacted]')
+    }
+  }
+
+  return safeText
+    .replace(/\b\d{6}\b/g, '[redacted]')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\b(password|pass|token|otp|secret|api[-_ ]?key)\s*[:=]\s*["']?[^,\s;"']+/gi, '$1=[redacted]')
+}
+
+export function logSmtpFailure(error, {
+  env = process.env,
+  sensitiveValues = [],
+} = {}) {
+  const secrets = [
+    env.SMTP_USER,
+    env.SMTP_PASSWORD,
+    env.SMTP_FROM,
+    env.JWT_SECRET,
+    ...sensitiveValues,
+  ]
+  const safeText = (value) => sanitizeDiagnosticText(value, secrets)
+  const diagnostics = {
+    name: safeText(error?.name),
+    code: safeText(error?.code),
+    command: safeText(error?.command),
+    responseCode: Number.isInteger(error?.responseCode)
+      ? error.responseCode
+      : safeText(error?.responseCode),
+    response: safeText(error?.response || error?.message),
+  }
+
+  console.error('CampusConnect verification email delivery failed.', diagnostics)
+}
+
 export function createVerificationMailer({
   env = process.env,
   transportFactory = nodemailer.createTransport,

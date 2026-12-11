@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   createVerificationMailer,
   getSmtpConfig,
+  logSmtpFailure,
   verifySmtpConnection,
 } from '../src/config/email.js'
 
@@ -91,4 +92,39 @@ test('SMTP verification uses the configured transport without exposing credentia
 
   assert.equal(host, 'smtp.example.test')
   assert.equal(verified, true)
+})
+
+test('SMTP diagnostics include Nodemailer details while redacting credentials and OTP data', (context) => {
+  const originalError = console.error
+  const logged = []
+  console.error = (...values) => logged.push(values)
+  context.after(() => {
+    console.error = originalError
+  })
+
+  logSmtpFailure(Object.assign(new Error('Authentication failed'), {
+    name: 'Error',
+    code: 'EAUTH',
+    command: 'AUTH PLAIN',
+    responseCode: 535,
+    response: `535 Authentication failed for ${smtpEnv.SMTP_USER}; password=${smtpEnv.SMTP_PASSWORD}; otp=482615; token=private-token`,
+  }), {
+    env: smtpEnv,
+    sensitiveValues: ['482615'],
+  })
+
+  assert.equal(logged.length, 1)
+  const output = JSON.stringify(logged[0])
+  assert.match(output, /EAUTH/)
+  assert.match(output, /AUTH PLAIN/)
+  assert.match(output, /535/)
+  assert.match(output, /Authentication failed/)
+  for (const sensitiveValue of [
+    smtpEnv.SMTP_USER,
+    smtpEnv.SMTP_PASSWORD,
+    '482615',
+    'private-token',
+  ]) {
+    assert.equal(output.includes(sensitiveValue), false)
+  }
 })

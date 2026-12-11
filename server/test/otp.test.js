@@ -324,9 +324,20 @@ test('registration requires a one-use verified token, hashes passwords, and crea
 test('SMTP delivery failures invalidate the stored code and never return it', async (context) => {
   setSecret(context)
   const models = createMemoryModels()
+  const originalError = console.error
+  const logged = []
+  console.error = (...values) => logged.push(values)
+  context.after(() => {
+    console.error = originalError
+  })
   const baseUrl = await listen(context, createOptions(models, {
     sendVerificationCode: async () => {
-      throw new Error('test SMTP failure with private details')
+      throw Object.assign(new Error('test SMTP failure with private details'), {
+        code: 'EAUTH',
+        command: 'AUTH PLAIN',
+        responseCode: 535,
+        response: '535 Authentication failed; otp=482615; token=private-token',
+      })
     },
   }))
 
@@ -335,6 +346,12 @@ test('SMTP delivery failures invalidate the stored code and never return it', as
   assert.equal(response.status, 503)
   assert.equal(JSON.stringify(body).includes('482615'), false)
   assert.equal(models.emailOtpModel.challenge.otpHash, undefined)
+  const diagnosticOutput = JSON.stringify(logged)
+  assert.match(diagnosticOutput, /EAUTH/)
+  assert.match(diagnosticOutput, /AUTH PLAIN/)
+  assert.match(diagnosticOutput, /535/)
+  assert.equal(diagnosticOutput.includes('482615'), false)
+  assert.equal(diagnosticOutput.includes('private-token'), false)
 
   const existingModels = createMemoryModels()
   existingModels.userModel.users.push({ _id: 'existing', email: 'existing@example.edu' })
