@@ -12,7 +12,7 @@ production-ready.
 
 - `POST /api/auth/send-otp` validates and normalizes email, generates a
   cryptographically random six-digit OTP, stores only a purpose-bound HMAC
-  hash, and sends using the Resend API service.
+  hash, and sends through the Gmail API using OAuth 2.0.
 - OTPs expire after five minutes, allow five failed attempts, are single-use,
   and are invalidated on a permitted resend. Sending is limited to once per
   minute and five times per email per hour.
@@ -30,8 +30,8 @@ production-ready.
 - Existing login, admin seed, session, and profile email-change verification
   routes remain in place. The legacy email verification lifetime is also five
   minutes.
-- Email HTML/text is CampusConnect branded. Provider credentials and OTPs are
-  not logged or returned by the API. Resend delivery errors are surfaced with a
+- Email HTML/text is CampusConnect branded. OAuth credentials and OTPs are
+  not logged or returned by the API. Gmail API errors are surfaced with a
   sanitized response.
 - Added a root `render.yaml` Blueprint for the existing API, private Render
   secrets, production CORS origin, and `/api/health`.
@@ -40,24 +40,22 @@ production-ready.
 
 | Check | Result |
 | --- | --- |
-| Backend automated suite | Passed: 46 tests |
-| OTP API tests | Passed with in-memory models and mocked Resend responses |
+| Backend automated suite | Passed: 58 tests |
+| OTP API tests | Passed with in-memory models and a mocked Gmail API |
 | Frontend ESLint | Passed |
 | Frontend Vite production build | Passed |
 | Registration page local browser smoke test | Rendered; mobile viewport showed no horizontal overflow |
-| Resend live email delivery | Not tested |
+| Gmail API live email delivery | Not tested |
 
 The local browser's initial session lookup could not reach a backend because
 the API was not running. No live OTP endpoint was exercised in the browser.
-Automated tests do not establish actual MongoDB behavior or Resend inbox receipt.
+Automated tests do not establish actual MongoDB behavior or Gmail inbox receipt.
 
 ## External acceptance checks still required
 
-- **Resend:** Live email delivery has not been verified. Configure
-  `RESEND_API_KEY` and `RESEND_FROM` privately, then send a controlled test only
-  to an inbox you control and confirm receipt. The `onboarding@resend.dev` test
-  sender is restricted to the Resend account owner's email until a custom
-  domain is verified.
+- **Gmail API:** Live email delivery has not been verified. Configure the
+  four Google OAuth/Gmail variables privately and send a controlled test only
+  to an inbox you control.
 - **MongoDB Atlas:** No isolated test database is configured. No Atlas
   connection or database writes were attempted. Privately configure a
   dedicated non-production test database before testing persistence; do not
@@ -71,8 +69,9 @@ Automated tests do not establish actual MongoDB behavior or Resend inbox receipt
 
 ## Private configuration checklist
 
-1. In `server/.env` or the backend host's secret manager, set `RESEND_API_KEY`
-   and `RESEND_FROM`.
+1. In `server/.env` or the backend host's secret manager, set
+   `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`, and
+   `GMAIL_USER`.
 2. Set `MONGODB_URI` to a dedicated test database for end-to-end testing, and
    keep the production Atlas URI separate.
 3. Configure and deploy the backend with `CLIENT_URL` set to the exact Vercel

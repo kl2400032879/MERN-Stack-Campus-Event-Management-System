@@ -16,7 +16,7 @@ events and review participant lists.
 ## Stack
 
 - Client: React, Vite, React Router, Axios, and Lucide React.
-- Server: Node.js, Express, Mongoose, MongoDB, bcryptjs, JWT, and Resend.
+- Server: Node.js, Express, Mongoose, MongoDB, bcryptjs, JWT, and Google APIs.
 - Tests: Node.js built-in test runner and stubbed model/API tests.
 
 ## Project structure
@@ -71,8 +71,10 @@ Create `server/.env` from `server/.env.example`, then replace the placeholders:
 | `ADMIN_NAME` | Optional seed only | Administrator display name; defaults to `Campus Administrator` |
 | `ADMIN_EMAIL` | Required for manual seed | Administrator email |
 | `ADMIN_PASSWORD` | Required for manual seed | Strong password; never logged or committed |
-| `RESEND_API_KEY` | Student signup | Resend API key |
-| `RESEND_FROM` | Student signup | Sender authorized by Resend |
+| `GOOGLE_CLIENT_ID` | Student signup | Google OAuth 2.0 client ID |
+| `GOOGLE_CLIENT_SECRET` | Student signup | Google OAuth 2.0 client secret |
+| `GOOGLE_REFRESH_TOKEN` | Student signup | OAuth refresh token with Gmail send permission |
+| `GMAIL_USER` | Student signup | Gmail mailbox authorized by the OAuth credentials |
 
 URL-encode reserved characters in the MongoDB password (for example, `@` as
 `%40`). Never commit `server/.env`, credentials, or production data.
@@ -80,11 +82,12 @@ The client accepts `VITE_API_BASE_URL` in `client/.env`; it uses
 `http://localhost:5000/api` only in development when the variable is unset.
 Production builds must use a public HTTPS API URL ending in `/api`.
 Copy `client/.env.example` to `client/.env` if you need to change that URL.
-Configure `RESEND_API_KEY` and `RESEND_FROM` in `server/.env` before using
-student signup. The sample uses Resend's `onboarding@resend.dev` test sender,
-which can deliver only to the Resend account owner's email until a custom
-domain is verified. Keep the API key in the local environment file or backend
-secret store; never put it in client configuration or commit it.
+Enable the Gmail API in a Google Cloud project, configure an OAuth consent
+screen and OAuth client, then obtain a refresh token with the
+`https://www.googleapis.com/auth/gmail.send` scope. Configure the four
+`GOOGLE_*`/`GMAIL_USER` values in `server/.env`. Keep the client secret and
+refresh token in the local environment file or backend secret store; never put
+them in client configuration or commit them.
 
 Start the API and frontend in separate terminals:
 
@@ -117,8 +120,8 @@ arrangement. The frontend sends credentialed requests. Admin-only API
 operations enforce the role on the server, not just in the client.
 
 Before registration, `POST /api/auth/send-otp` sends a cryptographically
-random six-digit code through the Resend API. The code is HMAC-hashed in the
-`EmailOtp` collection, expires after five minutes, permits five verification
+random six-digit code through the Gmail API using OAuth 2.0. The code is
+HMAC-hashed in the `EmailOtp` collection, expires after five minutes, permits five verification
 attempts, and can be resent once per minute (up to five sends per hour for an
 email). MongoDB TTL cleanup removes expired challenge records later; every
 verification request also checks expiry directly.
@@ -132,17 +135,17 @@ Responses never return OTPs, password hashes, or stored challenge hashes.
 
 The send response deliberately uses the same generic message for registered
 and eligible email addresses to reduce account enumeration. For eligible
-addresses it is returned only after Resend accepts the request. This does not
-guarantee inbox delivery. The frontend
-shows the OTP form, expiry countdown, resend cooldown, and account fields only
+addresses it is returned only after the Gmail API accepts the request. This
+does not guarantee inbox delivery. The frontend shows the OTP form, expiry
+countdown, resend cooldown, and account fields only
 after verification. `POST /api/auth/verify-email` and
 `POST /api/auth/resend-verification` remain for pending legacy accounts and
 email changes; email changes continue to sign out and require verification.
 
-Use `/register` to demonstrate the new flow. Configure the Resend API key in
-the private `server/.env` or backend secret store; never put email provider
-credentials in frontend variables. The test sender only delivers to the Resend
-account owner's email until a custom domain is verified.
+Use `/register` to demonstrate the new flow. Configure Gmail OAuth credentials
+in the private `server/.env` or backend secret store; never put them in
+frontend variables. Gmail API requests use HTTPS, so they work with the
+existing Render Free web service without SMTP egress.
 See [API_DOCUMENTATION.md](./API_DOCUMENTATION.md) for request and response
 shapes, and [PROJECT_AUDIT_REPORT.md](./PROJECT_AUDIT_REPORT.md) for the
 verified implementation and remaining external checks.
@@ -202,7 +205,7 @@ React pages
   -> Node.js + Express app (CORS, JSON parsing, cookies, centralized errors)
        -> feature routes and authentication/role middleware
             -> Mongoose models -> MongoDB Atlas
-       -> Resend API -> student's email inbox
+       -> Gmail API (OAuth 2.0 over HTTPS) -> student's email inbox
 ```
 
 The React app never connects directly to MongoDB. Express validates requests,
@@ -245,7 +248,7 @@ tests against the configured production database.
 - Password reset is not implemented.
 - Admin seeding requires explicit local environment values and is not exposed
   through public signup.
-- Resend delivery, Atlas network access, and browser workflows must be checked
+- Gmail API delivery, Atlas network access, and browser workflows must be checked
   with the deployment-specific configuration.
 - Consider adding automated browser end-to-end tests, IP-based rate limiting,
   and operational monitoring before production deployment.
@@ -259,7 +262,7 @@ Work in this development history included:
 2. Implementing and testing MongoDB models, authentication, and server-side
    role checks.
 3. Implementing event registration, capacity handling, admin event workflows,
-   client integration, and Resend email verification, then running the commands
+   client integration, and Gmail API email verification, then running the commands
    listed above.
 
 ## Project walkthrough for an assessment
@@ -279,7 +282,7 @@ React context. `server/src/middleware/auth.js` verifies the token and
 `requireRole` protects admin APIs. Admins are created only with the seed
 command, not public signup.
 
-Demonstration: configure Resend and an isolated database, open `/register`,
+Demonstration: configure Gmail OAuth and an isolated database, open `/register`,
 retrieve the code from the test inbox, verify it on the registration page, and
 complete the remaining account fields. Then show that the created student can
 log in. Separately sign in at `/admin/login` with an admin account created
@@ -347,9 +350,9 @@ the event starts.
    deployed API without hardcoding the server address in every request.
 7. **How does signup email verification work?**
    Express generates a short-lived code, stores only an HMAC hash and sends the
-   code using the Resend API. The user must verify it before login; the
+   code using the Gmail API. The user must verify it before login; the
    server limits attempts and resend frequency.
 8. **What remains before production deployment?**
-   Verify Resend delivery, add browser end-to-end coverage and broader rate
+   Verify Gmail API delivery, add browser end-to-end coverage and broader rate
    limiting, and verify HTTPS, CORS, and Atlas network access for the actual
    deployment environment.

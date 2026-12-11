@@ -50,7 +50,7 @@ the explicit backend seed command.
    A valid, eligible address receives a six-digit code by email. A normal
    response is `202` with a generic message, `expiresInSeconds: 300`, and
    `resendAfterSeconds: 60`. The message is the same when the address already
-   has an account; this prevents account-existence disclosure. Resend API failures
+   has an account; this prevents account-existence disclosure. SMTP delivery failures
    return `503`, invalid email input returns `400`, and cooldown/hourly limits
    return `429`. The OTP is never in the response.
 
@@ -127,8 +127,8 @@ or deletion by registration ID. Admin event management uses `PATCH`, not
 
 ## Status and verification
 
-The automated API and Resend tests use in-memory model doubles and mocked
-provider responses. They do not prove live MongoDB persistence, inbox delivery, or
+The automated API and Gmail email tests use in-memory model doubles and a
+mocked Gmail API. They do not prove live MongoDB persistence, inbox delivery, or
 deployed frontend/backend integration. See
 [PROJECT_URLS.md](./PROJECT_URLS.md) for verified URLs and
 [DEPLOYMENT.md](./DEPLOYMENT.md) for the deployment checklist.

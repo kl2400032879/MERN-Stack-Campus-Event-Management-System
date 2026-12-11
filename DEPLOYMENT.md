@@ -38,7 +38,7 @@ has a verified public URL:
 | `VITE_API_BASE_URL` | `https://<backend-host>/api` | No; this is bundled into the public frontend |
 
 Use the backend's real HTTPS origin and include `/api`. Do not put database
-URIs, JWT secrets, Resend API keys, or admin passwords in any `VITE_*`
+URIs, JWT secrets, Google OAuth credentials, or admin passwords in any `VITE_*`
 variable. Vite embeds `VITE_*` values in client assets.
 
 For local development, copy `client/.env.example` to `client/.env`. The code
@@ -63,8 +63,10 @@ Descriptions only; never commit their values.
 | `ADMIN_NAME` | Optional name for a manual administrator seed; defaults to `Campus Administrator` |
 | `ADMIN_EMAIL` | Required only when manually provisioning an administrator |
 | `ADMIN_PASSWORD` | Required only when manually provisioning an administrator |
-| `RESEND_API_KEY` | Resend API key |
-| `RESEND_FROM` | Sender authorized by Resend |
+| `GOOGLE_CLIENT_ID` | OAuth 2.0 client ID for the Google Cloud project |
+| `GOOGLE_CLIENT_SECRET` | OAuth 2.0 client secret; keep private |
+| `GOOGLE_REFRESH_TOKEN` | OAuth refresh token granted the Gmail send scope; keep private |
+| `GMAIL_USER` | Gmail mailbox authorized by the OAuth credentials |
 
 ### Manual administrator provisioning
 
@@ -82,13 +84,13 @@ refuses to promote an existing student account. Never place the password in
 frontend variables or commit it. Remove the one-time admin password from the
 environment after provisioning.
 
-Set `RESEND_API_KEY` and `RESEND_FROM` only in backend secrets, never in
-Vercel variables. For initial integration testing, use
-`onboarding@resend.dev` as `RESEND_FROM`; this test sender can deliver only to
-the Resend account owner's email until a custom domain is verified. The
-six-digit registration OTP expires in five minutes. The backend treats a
-successful Resend API response as accepted, which does not independently prove
-inbox placement.
+Enable the Gmail API in Google Cloud, configure an OAuth consent screen and
+OAuth client, and obtain a refresh token with the
+`https://www.googleapis.com/auth/gmail.send` scope. Set all four variables
+only in backend secrets, never in Vercel variables. `GMAIL_USER` must be the
+mailbox authorized by the OAuth credentials and is used as the sender. Gmail
+API sends over HTTPS; a successful API response means Gmail accepted the
+message for processing, not that it reached the inbox.
 
 `CLIENT_URL` must be the exact frontend origin, without a path or trailing
 slash. The backend allows that origin with credentials and rejects production
@@ -103,11 +105,11 @@ It is the only service in the Blueprint; there are no Render databases,
 workers, or other paid resources. Render supplies `PORT`; the server listens
 on that value.
 
-Email delivery uses Resend's HTTPS API, not SMTP, so Render's restrictions on
-outbound SMTP ports do not apply. Add `RESEND_API_KEY` and `RESEND_FROM` to the
-backend service's private environment. The test sender
-`onboarding@resend.dev` is restricted to the Resend account owner's email
-until a custom domain is verified.
+The backend sends OTP email through the Gmail API over HTTPS, so it does not
+depend on SMTP egress and works with Render Free services. The Render Blueprint
+prompts for `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+`GOOGLE_REFRESH_TOKEN`, and `GMAIL_USER`; supply these as backend environment
+values and never expose them in frontend settings.
 
 Render's official documentation describes Free services as usable without a
 payment method; if included usage is exceeded, services/builds are suspended
@@ -120,8 +122,8 @@ To create the service:
    commit `server/.env`.
 2. In Render, choose **New → Blueprint**, connect the GitHub repository, and
    select that branch.
-3. Enter `MONGODB_URI`, `RESEND_API_KEY`, and `RESEND_FROM` privately when
-   prompted. The Blueprint generates `JWT_SECRET` and sets
+3. Enter `MONGODB_URI` and the four Gmail OAuth/Gmail user variables privately
+   when prompted. The Blueprint generates `JWT_SECRET` and sets
    `CLIENT_URL=https://client-xi-six-84.vercel.app`.
 4. After the service is Live, verify `https://<actual-render-host>/api/health`.
    Use only the URL Render actually assigns.
@@ -153,21 +155,20 @@ verify login persistence in the target browsers.
 6. Follow the route and API inventory in `API_DOCUMENTATION.md`. Verify
    direct refreshes on `/events`, `/register`, `/login`, and other SPA routes.
 7. Test login persistence, event operations, and role restrictions with
-   dedicated non-production accounts and data. Verify Resend delivery using a
-   permitted test inbox.
+   dedicated non-production accounts and data. Verify Gmail API delivery
+   using a test inbox you control.
 
 Do not use real production users or destructive production records for
 verification. This repository does not currently have an isolated production
 integration test account/database configured.
 
-The automated OTP/API tests use in-memory model doubles and mocked Resend
-responses; they
-do not connect to MongoDB Atlas or send mail. Before an end-to-end account
+The automated OTP/API tests use in-memory model doubles and a mocked Gmail API;
+they do not connect to MongoDB Atlas or send mail. Before an end-to-end account
 creation test, privately configure a dedicated isolated MongoDB test database
 and a test inbox that you control. Do not point automated or destructive tests
 at the production Atlas URI. A controlled email test must be sent only to an
-inbox you control. No live Resend request or inbox delivery is verified by the
-automated suite.
+inbox you control. No live Gmail API request or inbox delivery is verified
+by the automated suite.
 
 ## Troubleshooting
 
@@ -180,9 +181,9 @@ automated suite.
   policy. Prefer same-site custom domains.
 - **Nested route returns 404:** confirm Vercel root is `client/` and
   `client/vercel.json` is included in the deployment.
-- **Signup email fails:** confirm the backend `RESEND_API_KEY` and
-  `RESEND_FROM` settings in the private environment and check the sanitized
-  provider diagnostics in the server logs. OTPs, recipient addresses, email
-  content, and provider credentials are not logged.
+- **Signup email fails:** confirm all four Gmail OAuth environment values,
+  verify the refresh token has the Gmail send scope, and check the sanitized
+  Gmail API diagnostics in server logs. OTPs, recipient addresses, email
+  content, and OAuth credentials are not logged.
 - **Database connection fails:** verify backend-only MongoDB configuration
   and network access. Never copy the URI into frontend settings.
