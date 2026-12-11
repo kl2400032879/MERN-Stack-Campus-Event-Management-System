@@ -85,9 +85,15 @@ test('successful SMTP sends log only message id and accepted recipient count', a
 
   await mailer('student@example.test', '482615')
 
-  assert.equal(logged.length, 1)
-  assert.equal(logged[0][0], 'CampusConnect SMTP sendMail resolved.')
+  assert.equal(logged.length, 2)
+  assert.equal(logged[0][0], 'CampusConnect SMTP transporter created.')
   assert.deepEqual(logged[0][1], {
+    host: 'smtp.example.test',
+    port: 587,
+    secure: false,
+  })
+  assert.equal(logged[1][0], 'CampusConnect SMTP sendMail resolved.')
+  assert.deepEqual(logged[1][1], {
     messageId: '<opaque-message-id>',
     acceptedCount: 1,
   })
@@ -95,6 +101,61 @@ test('successful SMTP sends log only message id and accepted recipient count', a
   assert.equal(output.includes('student@example.test'), false)
   assert.equal(output.includes('482615'), false)
   assert.equal(output.includes(smtpEnv.SMTP_PASSWORD), false)
+})
+
+test('transporter diagnostics expose safe settings and sendMail uses that transporter', async (context) => {
+  const originalInfo = console.info
+  const logged = []
+  console.info = (...values) => logged.push(values)
+  context.after(() => {
+    console.info = originalInfo
+  })
+
+  let transportOptions
+  let createdTransport
+  let sendMailThis
+  const mailer = createVerificationMailer({
+    env: smtpEnv,
+    transportFactory: (options) => {
+      transportOptions = options
+      createdTransport = {
+        async sendMail(message) {
+          sendMailThis = this
+          return {
+            messageId: '<opaque-message-id>',
+            accepted: [message.to],
+          }
+        },
+      }
+      return createdTransport
+    },
+  })
+
+  await mailer('student@example.test', '482615')
+
+  assert.equal(transportOptions.host, 'smtp.example.test')
+  assert.equal(transportOptions.port, 587)
+  assert.equal(transportOptions.secure, false)
+  assert.equal(transportOptions.auth.user, smtpEnv.SMTP_USER)
+  assert.equal(transportOptions.auth.pass, smtpEnv.SMTP_PASSWORD)
+  assert.equal(sendMailThis, createdTransport)
+
+  const transportLog = logged.find(([message]) => message === 'CampusConnect SMTP transporter created.')
+  assert.deepEqual(transportLog[1], {
+    host: 'smtp.example.test',
+    port: 587,
+    secure: false,
+  })
+  const logs = JSON.stringify(logged)
+  for (const sensitiveValue of [
+    smtpEnv.SMTP_USER,
+    smtpEnv.SMTP_PASSWORD,
+    smtpEnv.SMTP_FROM,
+    'student@example.test',
+    '482615',
+  ]) {
+    assert.equal(logs.includes(sensitiveValue), false)
+  }
 })
 
 test('verification email fails when SMTP does not accept the recipient', async () => {

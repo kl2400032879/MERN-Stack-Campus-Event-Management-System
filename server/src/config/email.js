@@ -22,7 +22,7 @@ export function getSmtpConfig(env = process.env) {
 }
 
 function buildTransport(config, transportFactory) {
-  return transportFactory({
+  const transporter = transportFactory({
     host: config.host,
     port: config.port,
     secure: config.secure,
@@ -32,6 +32,15 @@ function buildTransport(config, transportFactory) {
     greetingTimeout: 10000,
     socketTimeout: 20000,
   })
+  const smtpHostname = /^[a-z\d.-]+$/i.test(config.host)
+    ? config.host
+    : '[invalid-host]'
+  console.info('CampusConnect SMTP transporter created.', {
+    host: smtpHostname,
+    port: config.port,
+    secure: config.secure,
+  })
+  return transporter
 }
 
 function sanitizeDiagnosticText(value, sensitiveValues) {
