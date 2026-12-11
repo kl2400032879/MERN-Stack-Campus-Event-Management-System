@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  createVerificationMailer,
+  getSmtpConfig,
+  verifySmtpConnection,
+} from '../src/config/email.js'
+
+const smtpEnv = {
+  SMTP_HOST: 'smtp.example.test',
+  SMTP_PORT: '587',
+  SMTP_SECURE: 'false',
+  SMTP_USER: 'campusconnect-test',
+  SMTP_PASSWORD: 'test-only-password',
+  SMTP_FROM: 'CampusConnect <no-reply@example.test>',
+}
+
+test('SMTP configuration requires complete, valid settings', () => {
+  assert.throws(() => getSmtpConfig({}), /SMTP_HOST.*SMTP_PASSWORD/)
+  assert.throws(() => getSmtpConfig({ ...smtpEnv, SMTP_PORT: 'not-a-port' }), /SMTP_HOST/)
+  assert.deepEqual(getSmtpConfig(smtpEnv), {
+    host: 'smtp.example.test',
+    port: 587,
+    secure: false,
+    user: 'campusconnect-test',
+    password: 'test-only-password',
+    from: 'CampusConnect <no-reply@example.test>',
+  })
+})
+
+test('verification email is sent through SMTP with the generated code', async () => {
+  let transportOptions
+  let message
+  const mailer = createVerificationMailer({
+    env: smtpEnv,
+    transportFactory: (options) => {
+      transportOptions = options
+      return {
+        sendMail: async (value) => {
+          message = value
+          return { accepted: [value.to] }
+        },
+      }
+    },
+  })
+
+  await mailer('student@example.test', '482615')
+
+  assert.equal(transportOptions.host, 'smtp.example.test')
+  assert.equal(transportOptions.port, 587)
+  assert.equal(transportOptions.secure, false)
+  assert.equal(transportOptions.requireTLS, true)
+  assert.deepEqual(transportOptions.auth, {
+    user: 'campusconnect-test',
+    pass: 'test-only-password',
+  })
+  assert.equal(message.to, 'student@example.test')
+  assert.equal(message.from, smtpEnv.SMTP_FROM)
+  assert.match(message.text, /482615/)
+  assert.match(message.text, /5 minutes/)
+  assert.match(message.text, /Never share/)
+  assert.match(message.html, /CampusConnect/)
+  assert.match(message.html, /5 minutes/)
+  assert.match(message.html, /482615/)
+})
+
+test('verification email fails when SMTP does not accept the recipient', async () => {
+  const mailer = createVerificationMailer({
+    env: smtpEnv,
+    transportFactory: () => ({
+      sendMail: async () => ({ accepted: [], rejected: ['student@example.test'] }),
+    }),
+  })
+
+  await assert.rejects(mailer('student@example.test', '482615'), /did not accept/)
+})
+
+test('SMTP verification uses the configured transport without exposing credentials', async () => {
+  let verified = false
+  const host = await verifySmtpConnection({
+    env: { ...smtpEnv, SMTP_PORT: '465', SMTP_SECURE: 'true' },
+    transportFactory: (options) => ({
+      verify: async () => {
+        assert.equal(options.secure, true)
+        assert.equal(options.requireTLS, false)
+        assert.equal(options.auth.pass, 'test-only-password')
+        verified = true
+      },
+    }),
+  })
+
+  assert.equal(host, 'smtp.example.test')
+  assert.equal(verified, true)
+})
