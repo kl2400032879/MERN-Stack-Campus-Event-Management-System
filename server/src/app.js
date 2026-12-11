@@ -8,18 +8,36 @@ import { registrationsRouter } from './routes/registrations.js'
 const clientOrigin = process.env.CLIENT_URL || process.env.CLIENT_ORIGIN
   || (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:5173')
 const writeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+const productionClientOrigin = 'https://client-xi-six-84.vercel.app'
+const previewOriginPattern = /^https:\/\/client-[a-z0-9-]+-pallavis-projects-376ef7bd\.vercel\.app$/i
 
 if (!clientOrigin) {
   throw new Error('CLIENT_URL must be configured with the frontend origin in production.')
 }
 
+function isAllowedOrigin(origin) {
+  return origin === clientOrigin
+    || origin === productionClientOrigin
+    || previewOriginPattern.test(origin)
+}
+
 const app = express()
 
-app.use(cors({ origin: clientOrigin, credentials: true }))
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || isAllowedOrigin(origin)) {
+      return callback(null, true)
+    }
+    return callback(null, false)
+  },
+  credentials: true,
+  methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+}))
 app.use((request, response, next) => {
   if (process.env.NODE_ENV === 'production'
     && writeMethods.has(request.method)
-    && request.get('origin') !== clientOrigin) {
+    && (!request.get('origin') || !isAllowedOrigin(request.get('origin')))) {
     return response.status(403).json({ error: { message: 'Origin not allowed.' } })
   }
   return next()
