@@ -87,15 +87,37 @@ cookies.
 ## Render backend
 
 The root [`render.yaml`](./render.yaml) defines a Node web service using
-`server/`, `npm ci`, `npm start`, and `/api/health`. Render supplies `PORT`;
-the server listens on that value. To create the service:
+the `free` compute plan, `server/`, `npm ci`, `npm start`, and `/api/health`.
+It is the only service in the Blueprint; there are no Render databases,
+workers, or other paid resources. Render supplies `PORT`; the server listens
+on that value.
+
+**Free-plan limitation:** Render blocks outbound traffic on ports 25, 465, and
+587. This application currently uses Gmail SMTP on port 587, so OTP email
+delivery will fail on Render Free even though the API service can run. To keep
+OTP working without paid compute, configure the existing SMTP variables for a
+provider that supports a Render-permitted submission port (for example 2525)
+and verify it before relying on registration. Gmail SMTP does not provide that
+port. The Blueprint leaves `SMTP_HOST`, `SMTP_PORT`, and `SMTP_SECURE` as
+private service settings so you can select a compatible SMTP relay without
+changing application code. Do not change to a different email integration
+without updating and testing the application.
+
+Render's official documentation describes Free services as usable without a
+payment method; if included usage is exceeded, services/builds are suspended
+instead of billed when no payment method is on file. Account-specific identity
+or anti-abuse checks can still apply.
+
+To create the service:
 
 1. Push the reviewed changes to the GitHub branch you want deployed. Do not
    commit `server/.env`.
 2. In Render, choose **New → Blueprint**, connect the GitHub repository, and
    select that branch.
-3. Enter `MONGODB_URI`, `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM` privately
-   when prompted. The Blueprint generates `JWT_SECRET` and sets
+3. Enter `MONGODB_URI` and all SMTP settings (`SMTP_HOST`, `SMTP_PORT`,
+   `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`) privately when
+   prompted. For Gmail, port 587 will not work on Free. The Blueprint
+   generates `JWT_SECRET` and sets
    `CLIENT_URL=https://client-xi-six-84.vercel.app`.
 4. After the service is Live, verify `https://<actual-render-host>/api/health`.
    Use only the URL Render actually assigns.
