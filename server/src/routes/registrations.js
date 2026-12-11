@@ -1,12 +1,12 @@
 import mongoose from 'mongoose'
 import { Router } from 'express'
-import { authenticate } from '../middleware/auth.js'
+import { authenticate, requireRole } from '../middleware/auth.js'
 import { Event } from '../models/Event.js'
 import { Registration } from '../models/Registration.js'
 
 const registrationsRouter = Router()
 const objectIdPattern = /^[\da-f]{24}$/i
-const requireAuthentication = authenticate()
+const requireStudent = [authenticate(), requireRole('student')]
 
 function requestError(status, message) {
   const error = new Error(message)
@@ -70,7 +70,7 @@ async function reserveSeat(eventId, now, session) {
   return event
 }
 
-async function registerWithTransaction(eventId, userId, now) {
+async function registerWithTransaction(eventId, student, now) {
   const session = await mongoose.startSession()
   let registration
   let reactivated = false
@@ -79,7 +79,7 @@ async function registerWithTransaction(eventId, userId, now) {
       const event = await findEvent(eventId, session)
       assertEventCanRegister(event, now)
 
-      const existing = await withSession(Registration.findOne({ event: eventId, user: userId }), session)
+      const existing = await withSession(Registration.findOne({ event: eventId, user: student._id }), session)
       if (existing?.status === 'registered') {
         throw requestError(409, 'You are already registered for this event.')
       }
@@ -89,7 +89,11 @@ async function registerWithTransaction(eventId, userId, now) {
         reactivated = true
         registration = await Registration.findOneAndUpdate(
           { _id: existing._id, status: 'cancelled' },
-          { $set: { status: 'registered' } },
+          { $set: {
+            status: 'registered',
+            studentName: student.name,
+            studentEmail: student.email,
+          } },
           { new: true, session },
         )
         if (!registration) {
@@ -98,7 +102,9 @@ async function registerWithTransaction(eventId, userId, now) {
       } else {
         [registration] = await Registration.create([{
           event: eventId,
-          user: userId,
+          user: student._id,
+          studentName: student.name,
+          studentEmail: student.email,
           status: 'registered',
         }], { session })
       }
@@ -119,11 +125,11 @@ async function releaseSeat(eventId) {
   }
 }
 
-async function registerWithCompensation(eventId, userId, now) {
+async function registerWithCompensation(eventId, student, now) {
   const event = await findEvent(eventId)
   assertEventCanRegister(event, now)
 
-  const existing = await Registration.findOne({ event: eventId, user: userId })
+  const existing = await Registration.findOne({ event: eventId, user: student._id })
   if (existing?.status === 'registered') {
     throw requestError(409, 'You are already registered for this event.')
   }
@@ -133,7 +139,11 @@ async function registerWithCompensation(eventId, userId, now) {
     if (existing) {
       const registration = await Registration.findOneAndUpdate(
         { _id: existing._id, status: 'cancelled' },
-        { $set: { status: 'registered' } },
+        { $set: {
+          status: 'registered',
+          studentName: student.name,
+          studentEmail: student.email,
+        } },
         { new: true },
       )
       if (!registration) {
@@ -144,7 +154,9 @@ async function registerWithCompensation(eventId, userId, now) {
 
     const registration = await Registration.create({
       event: eventId,
-      user: userId,
+      user: student._id,
+      studentName: student.name,
+      studentEmail: student.email,
       status: 'registered',
     })
     return { registration, reactivated: false }
@@ -161,10 +173,10 @@ async function registerWithCompensation(eventId, userId, now) {
   }
 }
 
-async function registerForEvent(eventId, userId, now = new Date()) {
+async function registerForEvent(eventId, student, now = new Date()) {
   return supportsTransactions()
-    ? registerWithTransaction(eventId, userId, now)
-    : registerWithCompensation(eventId, userId, now)
+    ? registerWithTransaction(eventId, student, now)
+    : registerWithCompensation(eventId, student, now)
 }
 
 async function cancelWithTransaction(eventId, userId, now) {
@@ -254,6 +266,8 @@ function serializeRegistration(registration) {
     event: event && typeof event === 'object'
       ? event
       : String(event),
+    studentName: registration.studentName,
+    studentEmail: registration.studentEmail,
     status: registration.status,
     createdAt: registration.createdAt,
     updatedAt: registration.updatedAt,
@@ -272,7 +286,7 @@ function sendRegistrationError(response, error) {
   throw error
 }
 
-registrationsRouter.get('/', requireAuthentication, async (request, response) => {
+registrationsRouter.get('/', ...requireStudent, async (request, response) => {
   const filter = { user: request.user._id }
   if (request.query.status !== undefined) {
     if (!['registered', 'cancelled'].includes(request.query.status)) {
@@ -289,13 +303,13 @@ registrationsRouter.get('/', requireAuthentication, async (request, response) =>
   return response.json({ registrations: registrations.map(serializeRegistration) })
 })
 
-registrationsRouter.post('/:eventId', requireAuthentication, async (request, response) => {
+registrationsRouter.post('/:eventId', ...requireStudent, async (request, response) => {
   if (!objectIdPattern.test(request.params.eventId)) {
     return response.status(400).json({ error: { message: 'eventId must be a valid identifier.' } })
   }
 
   try {
-    const result = await registerForEvent(request.params.eventId, request.user._id)
+    const result = await registerForEvent(request.params.eventId, request.user)
     return response.status(result.reactivated ? 200 : 201)
       .json({ registration: serializeRegistration(result.registration) })
   } catch (error) {
@@ -303,7 +317,7 @@ registrationsRouter.post('/:eventId', requireAuthentication, async (request, res
   }
 })
 
-registrationsRouter.delete('/:eventId', requireAuthentication, async (request, response) => {
+registrationsRouter.delete('/:eventId', ...requireStudent, async (request, response) => {
   if (!objectIdPattern.test(request.params.eventId)) {
     return response.status(400).json({ error: { message: 'eventId must be a valid identifier.' } })
   }

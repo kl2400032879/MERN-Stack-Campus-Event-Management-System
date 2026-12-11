@@ -100,7 +100,7 @@ challenge hashes; normal user responses never include OTP records or hashes.
 | `POST /events` | Admin | Creates an event; returns `201` |
 | `PATCH /events/:eventId` | Admin | Updates event fields |
 | `DELETE /events/:eventId` | Admin | Deletes only when registration history/capacity constraints allow |
-| `GET /events/:eventId/participants` | Admin | Event, participants, and capacity statistics |
+| `GET /events/:eventId/participants` | Admin | Event, participants, and capacity statistics; optional `search` and `status=all|registered|cancelled` filters |
 
 Event creation requires title, description, category, location, `startAt`,
 `registrationDeadline`, and positive integer `capacity`. Dates must include a
@@ -110,9 +110,15 @@ timezone. New events default to draft.
 
 | Method and path | Access | Request/behavior |
 | --- | --- | --- |
-| `GET /registrations` | Session | Lists the caller's registrations; optional `status=registered` or `status=cancelled` |
-| `POST /registrations/:eventId` | Session | Registers for an open event; `201` new, `200` reactivated |
-| `DELETE /registrations/:eventId` | Session | Cancels the caller's active registration by event ID |
+| `GET /registrations` | Student | Lists only the caller's registrations; optional `status=registered` or `status=cancelled` |
+| `POST /registrations/:eventId` | Student | Registers the authenticated student for an open event; `201` new, `200` reactivated |
+| `DELETE /registrations/:eventId` | Student | Cancels the caller's active registration by event ID |
+
+Registrations reference the authenticated `User` and selected `Event`, snapshot
+the student's name and email at registration time, and use Mongoose timestamps
+for the registration date. A unique `{ event, user }` index prevents duplicate
+records. The event's registered count is reserved atomically and is released on
+cancellation.
 
 The API does **not** implement `GET /registrations/my`,
 `GET /registrations/event/:eventId`, `POST /registrations` without an event ID,

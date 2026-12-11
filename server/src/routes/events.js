@@ -292,6 +292,18 @@ eventsRouter.get('/:eventId/participants', ...requireAdmin, async (request, resp
   if (!/^[\da-f]{24}$/i.test(request.params.eventId)) {
     return response.status(400).json({ error: { message: 'eventId must be a valid identifier.' } })
   }
+  const status = request.query.status === undefined ? 'all' : request.query.status
+  if (typeof status !== 'string' || !['all', 'registered', 'cancelled'].includes(status)) {
+    return response.status(400).json({
+      error: { message: 'status must be all, registered, or cancelled.' },
+    })
+  }
+  const search = request.query.search === undefined ? '' : request.query.search
+  if (typeof search !== 'string' || search.trim().length > 120) {
+    return response.status(400).json({
+      error: { message: 'search must be a string no longer than 120 characters.' },
+    })
+  }
 
   const event = await Event.findById(request.params.eventId)
   if (!event) {
@@ -302,15 +314,33 @@ eventsRouter.get('/:eventId/participants', ...requireAdmin, async (request, resp
     .populate('user', 'name email')
     .sort({ createdAt: 1 })
   const activeCount = participants.filter((registration) => registration.status === 'registered').length
+  const cancelledCount = participants.length - activeCount
+  const searchValue = search.trim().toLowerCase()
+  const filteredParticipants = participants
+    .filter((registration) => status === 'all' || registration.status === status)
+    .filter((registration) => {
+      if (!searchValue) return true
+      const name = registration.studentName || registration.user?.name || ''
+      const email = registration.studentEmail || registration.user?.email || ''
+      return `${name} ${email}`.toLowerCase().includes(searchValue)
+    })
+    .map((registration) => ({
+      id: String(registration._id),
+      studentName: registration.studentName || registration.user?.name || 'Unknown student',
+      studentEmail: registration.studentEmail || registration.user?.email || '',
+      status: registration.status,
+      registeredAt: registration.createdAt,
+      updatedAt: registration.updatedAt,
+    }))
   return response.json({
     event,
     stats: {
       capacity: event.capacity,
       registered: activeCount,
-      cancelled: participants.length - activeCount,
+      cancelled: cancelledCount,
       remaining: Math.max(0, event.capacity - activeCount),
     },
-    participants,
+    participants: filteredParticipants,
   })
 })
 export { eventsRouter, validateEventInput }

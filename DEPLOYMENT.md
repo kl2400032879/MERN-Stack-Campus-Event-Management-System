@@ -60,11 +60,27 @@ Descriptions only; never commit their values.
 | `CLIENT_ORIGIN` | Legacy alternate for `CLIENT_URL`; prefer `CLIENT_URL` |
 | `AUTH_COOKIE_SAME_SITE` | Optional `lax` for same-site subdomains; production defaults to `none` |
 | `PORT` | Backend listening port |
-| `ADMIN_NAME` | Explicit administrator seed name |
-| `ADMIN_EMAIL` | Explicit administrator seed email |
-| `ADMIN_PASSWORD` | Explicit administrator seed password |
+| `ADMIN_NAME` | Optional name for a manual administrator seed; defaults to `Campus Administrator` |
+| `ADMIN_EMAIL` | Required only when manually provisioning an administrator |
+| `ADMIN_PASSWORD` | Required only when manually provisioning an administrator |
 | `RESEND_API_KEY` | Resend API key |
 | `RESEND_FROM` | Sender authorized by Resend |
+
+### Manual administrator provisioning
+
+Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the backend environment, and
+optionally set `ADMIN_NAME`. Verify that `MONGODB_URI` targets the database
+where the administrator should exist, then run:
+
+```sh
+npm run seed:admin --prefix server
+```
+
+This is an explicit, one-time operation; neither `npm start` nor the Render
+Blueprint runs it. Rerunning leaves an existing administrator unchanged and
+refuses to promote an existing student account. Never place the password in
+frontend variables or commit it. Remove the one-time admin password from the
+environment after provisioning.
 
 Set `RESEND_API_KEY` and `RESEND_FROM` only in backend secrets, never in
 Vercel variables. For initial integration testing, use

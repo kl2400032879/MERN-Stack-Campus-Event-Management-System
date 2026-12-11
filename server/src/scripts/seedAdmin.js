@@ -9,12 +9,13 @@ const passwordRounds = 12
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export function getAdminSeedConfig(env = process.env) {
-  const name = typeof env.ADMIN_NAME === 'string' ? env.ADMIN_NAME.trim() : ''
+  const configuredName = typeof env.ADMIN_NAME === 'string' ? env.ADMIN_NAME.trim() : ''
+  const name = configuredName || 'Campus Administrator'
   const email = typeof env.ADMIN_EMAIL === 'string' ? env.ADMIN_EMAIL.trim().toLowerCase() : ''
   const password = env.ADMIN_PASSWORD
 
-  if (!name || name.length > 100) {
-    throw new Error('ADMIN_NAME must be between 1 and 100 characters.')
+  if (name.length > 100) {
+    throw new Error('ADMIN_NAME must be no more than 100 characters.')
   }
   if (email.length > 254 || !emailPattern.test(email)) {
     throw new Error('ADMIN_EMAIL must be a valid email address.')
@@ -39,8 +40,12 @@ export async function seedAdmin({
   await connect()
 
   try {
-    if (await userModel.findOne({ email })) {
-      throw new Error('An account with this email already exists; refusing to replace it.')
+    const existing = await userModel.findOne({ email })
+    if (existing) {
+      if (existing.role === 'admin') {
+        return { created: false }
+      }
+      throw new Error('An account with this email already exists with a non-admin role; refusing to promote it.')
     }
 
     try {
@@ -53,21 +58,26 @@ export async function seedAdmin({
       })
     } catch (error) {
       if (error && error.code === 11000) {
-        throw new Error('An account with this email already exists; refusing to replace it.')
+        const conflictingAccount = await userModel.findOne({ email })
+        if (conflictingAccount?.role === 'admin') {
+          return { created: false }
+        }
+        throw new Error('An account with this email already exists with a non-admin role; refusing to promote it.')
       }
       throw error
     }
+    return { created: true }
   } finally {
     await disconnect()
   }
-
-  return email
 }
 
 async function main() {
   dotenv.config({ path: fileURLToPath(new URL('../../.env', import.meta.url)) })
-  const email = await seedAdmin()
-  console.log(`Administrator created for ${email}.`)
+  const result = await seedAdmin()
+  console.log(result.created
+    ? 'Administrator account created.'
+    : 'Administrator account already exists; no changes made.')
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

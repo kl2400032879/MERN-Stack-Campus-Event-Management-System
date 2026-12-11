@@ -108,7 +108,25 @@ test('event schema validates capacity and exposes event list indexes', async () 
   await assert.rejects(event.validate(), /capacity/)
 })
 
-test('registration schema uniquely indexes an event and user pair', () => {
+test('registration schema stores student identity and uniquely indexes an event and user pair', async () => {
+  const missingIdentity = new Registration({
+    event: '507f1f77bcf86cd799439011',
+    user: '507f1f77bcf86cd799439013',
+  })
+  const validationError = await missingIdentity.validate().catch((error) => error)
+  assert.ok(validationError.errors.studentName)
+  assert.ok(validationError.errors.studentEmail)
+
+  const registration = new Registration({
+    event: '507f1f77bcf86cd799439011',
+    user: '507f1f77bcf86cd799439013',
+    studentName: ' Student Name ',
+    studentEmail: 'STUDENT@example.edu',
+  })
+  await registration.validate()
+  assert.equal(registration.studentName, 'Student Name')
+  assert.equal(registration.studentEmail, 'student@example.edu')
+  assert.ok(Registration.schema.options.timestamps)
   assert.ok(Registration.schema.indexes().some(([index, options]) =>
     index.event === 1 && index.user === 1 && options.unique))
 })

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CalendarDays, ClipboardList, Pencil, Plus, Trash2, UsersRound, X } from 'lucide-react'
+import { CalendarDays, ClipboardList, Download, Pencil, Plus, Trash2, UsersRound, X } from 'lucide-react'
 import apiClient, { getApiErrorMessage } from './api/client.js'
+import { createParticipantsCsv } from './api/registrationCsv.js'
 import './AdminDashboard.css'
 
 const emptyForm = {
@@ -47,6 +48,8 @@ export function AdminDashboardPage() {
   const [editingId, setEditingId] = useState('')
   const [selectedId, setSelectedId] = useState('')
   const [participants, setParticipants] = useState(null)
+  const [participantSearch, setParticipantSearch] = useState('')
+  const [registrationStatus, setRegistrationStatus] = useState('registered')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [participantsLoading, setParticipantsLoading] = useState(false)
@@ -157,12 +160,17 @@ export function AdminDashboardPage() {
     }
   }
 
-  async function loadParticipants(eventId) {
+  async function loadParticipants(eventId, filters = {}) {
     setSelectedId(eventId)
     setParticipantsLoading(true)
     setErrorMessage('')
     try {
-      const { data } = await apiClient.get(`/events/${eventId}/participants`)
+      const { data } = await apiClient.get(`/events/${eventId}/participants`, {
+        params: {
+          search: filters.search ?? participantSearch.trim(),
+          status: filters.status ?? registrationStatus,
+        },
+      })
       setParticipants(data)
     } catch (error) {
       setParticipants(null)
@@ -170,6 +178,36 @@ export function AdminDashboardPage() {
     } finally {
       setParticipantsLoading(false)
     }
+  }
+
+  async function handleParticipantFilter(event) {
+    event.preventDefault()
+    if (!selectedId) {
+      setErrorMessage('Select an event to view registrations.')
+      return
+    }
+    await loadParticipants(selectedId, {
+      search: participantSearch.trim(),
+      status: registrationStatus,
+    })
+  }
+
+  function exportParticipants() {
+    if (!participants?.participants.length) return
+    const csv = createParticipantsCsv(participants.participants)
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    const downloadUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    const filename = (participants.event.title || 'event-registrations')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'event-registrations'
+    link.href = downloadUrl
+    link.download = `${filename}-registrations.csv`
+    document.body.append(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 0)
   }
 
   const publishedCount = events.filter((event) => event.status === 'published').length
@@ -306,40 +344,92 @@ export function AdminDashboardPage() {
           </section>
         </div>
 
-        {(participantsLoading || participants) && (
-          <section className="dashboard-card participants-panel">
-            <div className="dashboard-card-heading">
-              <span className="about-icon"><UsersRound size={21} /></span>
-              <div><h2>Participants</h2><p>Registration counts and attendee details for the selected event.</p></div>
+        <section className="dashboard-card participants-panel">
+          <div className="dashboard-card-heading">
+            <span className="about-icon"><UsersRound size={21} /></span>
+            <div><h2>Event registrations</h2><p>Search and export student registrations for an event.</p></div>
+          </div>
+          <form className="participant-filters" onSubmit={handleParticipantFilter}>
+            <label className="form-field">
+              <span>Select event</span>
+              <select
+                value={selectedId}
+                onChange={(event) => {
+                  setSelectedId(event.target.value)
+                  setParticipants(null)
+                }}
+                required
+              >
+                <option value="">Choose an event</option>
+                {events.map((event) => (
+                  <option key={event._id} value={event._id}>{event.title}</option>
+                ))}
+              </select>
+            </label>
+            <label className="form-field">
+              <span>Search student</span>
+              <input
+                type="search"
+                value={participantSearch}
+                onChange={(event) => setParticipantSearch(event.target.value)}
+                maxLength={120}
+                placeholder="Name or email"
+              />
+            </label>
+            <label className="form-field">
+              <span>Registration status</span>
+              <select
+                value={registrationStatus}
+                onChange={(event) => setRegistrationStatus(event.target.value)}
+              >
+                <option value="registered">Registered</option>
+                <option value="cancelled">Cancelled</option>
+                <option value="all">All statuses</option>
+              </select>
+            </label>
+            <div className="participant-filter-actions">
+              <button className="button button-primary button-small" type="submit" disabled={!selectedId || participantsLoading}>
+                {participantsLoading ? 'Loading…' : 'View registrations'}
+              </button>
+              <button
+                className="button button-secondary button-small"
+                type="button"
+                onClick={exportParticipants}
+                disabled={!participants?.participants.length || participantsLoading}
+              >
+                <Download size={15} /> Export CSV
+              </button>
             </div>
-            {participantsLoading && <p className="event-state" role="status">Loading participants…</p>}
-            {participants && (
-              <>
-                <h3>{participants.event.title}</h3>
-                <div className="participant-stats">
-                  <span>{participants.stats.registered} registered</span>
-                  <span>{participants.stats.cancelled} cancelled</span>
-                  <span>{participants.stats.remaining} spots remaining</span>
+          </form>
+          {!selectedId && <p className="event-state">Select an event to view its registrations.</p>}
+          {participantsLoading && <p className="event-state" role="status">Loading participants…</p>}
+          {participants && (
+            <>
+              <h3>{participants.event.title}</h3>
+              <div className="participant-stats">
+                <span>{participants.stats.registered} registrations</span>
+                <span>{participants.stats.remaining} seats available</span>
+                <span>{participants.stats.cancelled} cancelled</span>
+              </div>
+              {participants.participants.length === 0 ? (
+                <p className="event-state">No registrations match the selected filters.</p>
+              ) : (
+                <div className="participant-list">
+                  {participants.participants.map((registration) => (
+                    <div className="participant-row" key={registration.id}>
+                      <span>{registration.studentName}</span>
+                      <span>{registration.studentEmail || 'Email unavailable'}</span>
+                      <span>{formatDate(registration.registeredAt)}</span>
+                      <span className={`registration-status registration-status-${registration.status}`}>
+                        {registration.status}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-                {participants.participants.length === 0 ? (
-                  <p className="event-state">No students have registered yet.</p>
-                ) : (
-                  <div className="participant-list">
-                    {participants.participants.map((registration) => (
-                      <div className="participant-row" key={registration._id}>
-                        <span>{registration.user?.name || 'Unknown student'}</span>
-                        <span>{registration.user?.email || 'Email unavailable'}</span>
-                        <span className={`registration-status registration-status-${registration.status}`}>
-                          {registration.status}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
-          </section>
-        )}
+              )}
+            </>
+          )}
+        </section>
       </div>
     </section>
   )

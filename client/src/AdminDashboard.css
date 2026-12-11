@@ -201,6 +201,25 @@
   margin-top: 18px;
 }
 
+.participant-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.participant-filters .form-field {
+  margin: 0;
+}
+
+.participant-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+
 .participants-panel > h3 {
   margin: 20px 0 10px;
   color: var(--ink);
@@ -229,7 +248,7 @@
 
 .participant-row {
   display: grid;
-  grid-template-columns: 1fr 1.2fr auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   padding: 12px 0;
@@ -247,6 +266,10 @@
   .admin-layout {
     grid-template-columns: 1fr;
   }
+
+  .participant-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 600px) {
@@ -256,6 +279,14 @@
 
   .admin-summary {
     grid-template-columns: 1fr;
+  }
+
+  .participant-filters {
+    grid-template-columns: 1fr;
+  }
+
+  .participant-filter-actions {
+    grid-column: auto;
   }
 
   .admin-event-row {
@@ -273,5 +304,10 @@
   .participant-row > span:nth-child(2) {
     grid-column: 1 / -1;
     grid-row: 2;
+  }
+
+  .participant-row > span:nth-child(3) {
+    grid-column: 1 / -1;
+    grid-row: 3;
   }
 }

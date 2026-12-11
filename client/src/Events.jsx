@@ -9,9 +9,12 @@ import {
   MapPin,
   Palette,
   Sparkles,
+  UsersRound,
 } from 'lucide-react'
 import { getApiErrorMessage } from './api/client.js'
-import { listEvents } from './api/events.js'
+import { createRegistration, listEvents } from './api/events.js'
+import { useSession } from './auth/useSession.js'
+import { useStudentRegistrationIds } from './hooks/useStudentRegistrationIds.js'
 
 function eventArt(category = '') {
   const value = category.toLowerCase()
@@ -31,9 +34,36 @@ function eventDate(value, options) {
     : new Intl.DateTimeFormat('en', options).format(date)
 }
 
-export function EventCard({ event }) {
+export function EventCard({ event, registered = false, onRegistered }) {
   const { Icon, art } = eventArt(event.category)
+  const { user } = useSession()
   const eventUrl = event._id ? `/events/${event._id}` : '/events'
+  const [justRegistered, setJustRegistered] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [errorMessage, setErrorMessage] = useState('')
+  const isRegistered = registered || justRegistered
+  const registrationOpen = event.status === 'published'
+    && new Date(event.registrationDeadline) > new Date()
+    && new Date(event.startAt) > new Date()
+    && event.registeredCount < event.capacity
+
+  async function handleRegister() {
+    if (!window.confirm(`Register for “${event.title}”?`)) return
+    setSubmitting(true)
+    setNotice('')
+    setErrorMessage('')
+    try {
+      await createRegistration(event._id)
+      setJustRegistered(true)
+      onRegistered?.(String(event._id))
+      setNotice('Registration confirmed.')
+    } catch (error) {
+      setErrorMessage(getApiErrorMessage(error, 'Could not register for this event.'))
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
   return (
     <article className={`event-card${event.featured ? ' event-card-featured' : ''}`}>
@@ -52,7 +82,40 @@ export function EventCard({ event }) {
         <div className="event-details">
           <span><MapPin size={14} /> {event.location}</span>
           <span><Clock3 size={14} /> {eventDate(event.startAt, { hour: 'numeric', minute: '2-digit' })}</span>
+          <span>
+            <UsersRound size={14} /> {event.registeredCount} / {event.capacity} registered · {Math.max(0, event.capacity - event.registeredCount)} seats
+          </span>
         </div>
+        <div className="event-card-actions">
+          {user?.role === 'admin' ? (
+            <Link className="button button-secondary button-small" to="/admin">Manage event</Link>
+          ) : user?.role === 'student' ? (
+            <button
+              className="button button-primary button-small"
+              type="button"
+              onClick={handleRegister}
+              disabled={isRegistered || !registrationOpen || submitting}
+            >
+              {submitting
+                ? 'Registering…'
+                : isRegistered
+                  ? 'Registered'
+                  : registrationOpen
+                    ? 'Register'
+                    : event.registeredCount >= event.capacity ? 'Event full' : 'Registration closed'}
+            </button>
+          ) : (
+            <Link
+              className="button button-primary button-small"
+              to="/login"
+              state={{ from: { pathname: eventUrl } }}
+            >
+              Log in to register
+            </Link>
+          )}
+        </div>
+        {notice && <p className="event-card-feedback" role="status">{notice}</p>}
+        {errorMessage && <p className="event-card-feedback event-card-feedback-error" role="alert">{errorMessage}</p>}
         <Link className="event-link" to={eventUrl} aria-label={`Learn more about ${event.title}`}>
           Event details <ArrowRight size={15} />
         </Link>
@@ -65,6 +128,11 @@ export function FeaturedEvents() {
   const [events, setEvents] = useState([])
   const [status, setStatus] = useState('loading')
   const [errorMessage, setErrorMessage] = useState('')
+  const {
+    registeredIds,
+    registrationStatusError,
+    markRegistered,
+  } = useStudentRegistrationIds()
 
   useEffect(() => {
     const controller = new AbortController()
@@ -98,12 +166,25 @@ export function FeaturedEvents() {
       </div>
       {status === 'loading' && <p className="event-state" role="status">Loading campus events…</p>}
       {status === 'error' && <p className="event-state event-state-error" role="alert">{errorMessage}</p>}
+      {registrationStatusError && <p className="event-state event-state-error" role="alert">{registrationStatusError}</p>}
       {status === 'ready' && events.length === 0 && (
         <p className="event-state">No upcoming events have been posted yet. Check back soon.</p>
       )}
       {status === 'ready' && events.length > 0 && (
         <div className="event-grid">
-          {events.map((event) => <EventCard key={event._id} event={event} />)}
+          {events.map((event) => (
+            <EventCard
+              key={event._id}
+              event={event}
+              registered={registeredIds.includes(String(event._id))}
+              onRegistered={(eventId) => {
+                markRegistered(eventId)
+                setEvents((items) => items.map((item) => item._id === eventId
+                  ? { ...item, registeredCount: item.registeredCount + 1 }
+                  : item))
+              }}
+            />
+          ))}
         </div>
       )}
       <div className="events-bottom">

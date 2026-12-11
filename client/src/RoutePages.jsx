@@ -20,6 +20,7 @@ import {
   listRegistrations,
 } from './api/events.js'
 import { useSession } from './auth/useSession.js'
+import { useStudentRegistrationIds } from './hooks/useStudentRegistrationIds.js'
 import './RoutePages.css'
 
 function PageIntro({ eyebrow, title, description }) {
@@ -48,6 +49,11 @@ export function EventsPage() {
   const [events, setEvents] = useState([])
   const [status, setStatus] = useState('loading')
   const [errorMessage, setErrorMessage] = useState('')
+  const {
+    registeredIds,
+    registrationStatusError,
+    markRegistered,
+  } = useStudentRegistrationIds()
 
   useEffect(() => {
     const controller = new AbortController()
@@ -113,12 +119,25 @@ export function EventsPage() {
         </div>
         {status === 'loading' && <p className="event-state" role="status">Loading events…</p>}
         {status === 'error' && <p className="event-state event-state-error" role="alert">{errorMessage}</p>}
+        {registrationStatusError && <p className="event-state event-state-error" role="alert">{registrationStatusError}</p>}
         {status === 'ready' && events.length === 0 && (
           <p className="event-state">No events match those filters. Try another search or check back soon.</p>
         )}
         {status === 'ready' && events.length > 0 && (
           <div className="event-grid">
-            {events.map((event) => <EventCard key={event._id} event={event} />)}
+            {events.map((event) => (
+              <EventCard
+                key={event._id}
+                event={event}
+                registered={registeredIds.includes(String(event._id))}
+                onRegistered={(eventId) => {
+                  markRegistered(eventId)
+                  setEvents((items) => items.map((item) => item._id === eventId
+                    ? { ...item, registeredCount: item.registeredCount + 1 }
+                    : item))
+                }}
+              />
+            ))}
           </div>
         )}
       </div>
@@ -163,12 +182,17 @@ export function EventDetailsPage() {
   }, [eventId, user?.role])
 
   async function handleRegister() {
+    if (!window.confirm(`Register for “${event.title}”?`)) return
     setSubmitting(true)
     setErrorMessage('')
     setMessage('')
     try {
       await createRegistration(eventId)
       setRegistered(true)
+      setEvent((current) => ({
+        ...current,
+        registeredCount: current.registeredCount + 1,
+      }))
       setMessage('You are registered for this event.')
     } catch (error) {
       setErrorMessage(getApiErrorMessage(error, 'Could not register for this event.'))
@@ -202,7 +226,7 @@ export function EventDetailsPage() {
             <span><CalendarDays size={17} /> {new Date(event.startAt).toLocaleString()}</span>
             <span><Compass size={17} /> {event.location}</span>
             {event.organizer && <span>Organized by {event.organizer}</span>}
-            <span><UsersRound size={17} /> {event.registeredCount} / {event.capacity} spots taken</span>
+            <span><UsersRound size={17} /> {event.registeredCount} / {event.capacity} registered · {Math.max(0, event.capacity - event.registeredCount)} seats available</span>
             <span>Registration closes {new Date(event.registrationDeadline).toLocaleString()}</span>
           </div>
           {user?.role === 'student' ? (
@@ -212,7 +236,13 @@ export function EventDetailsPage() {
               onClick={handleRegister}
               disabled={registered || !registrationOpen || submitting}
             >
-              {submitting ? 'Registering…' : registered ? 'You’re registered' : registrationOpen ? 'Register for event' : 'Registration closed'}
+              {submitting
+                ? 'Registering…'
+                : registered
+                  ? 'You’re registered'
+                  : registrationOpen
+                    ? 'Register for event'
+                    : event.registeredCount >= event.capacity ? 'Event full' : 'Registration closed'}
               {!registered && registrationOpen && <ArrowRight size={16} />}
             </button>
           ) : user?.role === 'admin' ? (
@@ -844,6 +874,7 @@ function StudentRegistrations() {
   const [registrations, setRegistrations] = useState([])
   const [status, setStatus] = useState('loading')
   const [errorMessage, setErrorMessage] = useState('')
+  const [notice, setNotice] = useState('')
   const [cancellingId, setCancellingId] = useState('')
 
   useEffect(() => {
@@ -866,12 +897,17 @@ function StudentRegistrations() {
 
   async function handleCancel(registration) {
     const eventId = registration.event?._id || registration.event
+    if (!window.confirm(`Cancel your registration for “${registration.event?.title || 'this event'}”?`)) {
+      return
+    }
     setCancellingId(registration.id)
     setErrorMessage('')
+    setNotice('')
     try {
       await cancelRegistration(eventId)
       setRegistrations((rows) => rows.map((row) =>
         row.id === registration.id ? { ...row, status: 'cancelled' } : row))
+      setNotice('Registration cancelled.')
     } catch (error) {
       setErrorMessage(getApiErrorMessage(error, 'Could not cancel this registration.'))
     } finally {
@@ -883,10 +919,11 @@ function StudentRegistrations() {
     <section className="registrations-panel">
       <div className="dashboard-card-heading">
         <span className="about-icon"><CalendarDays size={22} /></span>
-        <div><h2>Your event registrations</h2><p>Keep track of upcoming events and cancellations.</p></div>
+        <div><h2>My registrations</h2><p>Keep track of event details, registration status, and cancellations.</p></div>
       </div>
       {status === 'loading' && <p className="event-state" role="status">Loading your registrations…</p>}
       {status === 'error' && <p className="event-state event-state-error" role="alert">{errorMessage}</p>}
+      {notice && <p className="form-notice" role="status">{notice}</p>}
       {status === 'ready' && registrations.length === 0 && (
         <p className="event-state">You haven’t registered for any events yet.</p>
       )}
@@ -902,7 +939,12 @@ function StudentRegistrations() {
                   <Link to={`/events/${event?._id || ''}`} className="registration-event-title">
                     {event?.title || 'Event unavailable'}
                   </Link>
-                  <p>{event?.location || 'Event details are no longer available'}</p>
+                  <p>
+                    {event
+                      ? `${new Date(event.startAt).toLocaleString()} · ${event.location}`
+                      : 'Event details are no longer available'}
+                  </p>
+                  <p>Registered {new Date(registration.createdAt).toLocaleString()}</p>
                 </div>
                 <span className={`registration-status registration-status-${registration.status}`}>
                   {registration.status}

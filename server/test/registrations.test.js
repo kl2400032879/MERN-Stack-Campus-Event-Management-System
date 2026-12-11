@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import bcrypt from 'bcryptjs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import test from 'node:test'
@@ -10,6 +11,7 @@ import { User } from '../src/models/User.js'
 
 const testSecret = 'test-secret-with-more-than-thirty-two-characters'
 const eventId = '507f1f77bcf86cd799439011'
+const admin = { _id: '507f1f77bcf86cd799439012', name: 'Admin', email: 'admin@example.edu', role: 'admin' }
 const student = { _id: '507f1f77bcf86cd799439013', name: 'Student', email: 'student@example.edu', role: 'student' }
 const secondStudent = { _id: '507f1f77bcf86cd799439014', name: 'Second Student', email: 'second@example.edu', role: 'student' }
 
@@ -86,7 +88,15 @@ function atomicEventMethods(event) {
 test('registration list is private and can filter active or cancelled records', async (context) => {
   const event = eventDocument()
   const rows = [
-    { _id: 'reg-1', event, status: 'registered', createdAt: new Date('2026-01-01'), updatedAt: new Date('2026-01-01') },
+    {
+      _id: 'reg-1',
+      event,
+      studentName: student.name,
+      studentEmail: student.email,
+      status: 'registered',
+      createdAt: new Date('2026-01-01'),
+      updatedAt: new Date('2026-01-01'),
+    },
   ]
   let filter
   setup(context, {
@@ -102,17 +112,19 @@ test('registration list is private and can filter active or cancelled records', 
   const baseUrl = await listen(context)
 
   const unauthorized = await fetch(`${baseUrl}/api/registrations`)
-  const active = await fetch(`${baseUrl}/api/registrations?status=registered`, {
+  const active = await fetch(`${baseUrl}/api/registrations?status=registered&user=${secondStudent._id}`, {
     headers: { Cookie: cookieFor(student) },
   })
   const invalid = await fetch(`${baseUrl}/api/registrations?status=pending`, {
     headers: { Cookie: cookieFor(student) },
   })
+  const activeBody = await active.json()
 
   assert.equal(unauthorized.status, 401)
   assert.equal(active.status, 200)
   assert.deepEqual(filter, { user: student._id, status: 'registered' })
-  assert.equal((await active.json()).registrations[0].event.title, 'Campus meetup')
+  assert.equal(activeBody.registrations[0].event.title, 'Campus meetup')
+  assert.equal(activeBody.registrations[0].studentEmail, student.email)
   assert.equal(invalid.status, 400)
 })
 
@@ -143,9 +155,21 @@ test('registration reserves one seat, rejects duplicates, and cancellation relea
     user: { findById: async () => student },
   })
   const baseUrl = await listen(context)
-  const options = { method: 'POST', headers: { Cookie: cookieFor(student) } }
+  const options = {
+    method: 'POST',
+    headers: {
+      Cookie: cookieFor(student),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      user: secondStudent._id,
+      studentName: secondStudent.name,
+      studentEmail: secondStudent.email,
+    }),
+  }
 
   const registered = await fetch(`${baseUrl}/api/registrations/${eventId}`, options)
+  const registeredCount = event.registeredCount
   const duplicate = await fetch(`${baseUrl}/api/registrations/${eventId}`, options)
   const cancelled = await fetch(`${baseUrl}/api/registrations/${eventId}`, {
     method: 'DELETE',
@@ -153,10 +177,114 @@ test('registration reserves one seat, rejects duplicates, and cancellation relea
   })
 
   assert.equal(registered.status, 201)
+  assert.equal(registeredCount, 1)
   assert.equal(duplicate.status, 409)
   assert.equal(cancelled.status, 200)
+  assert.equal(records[0].user, student._id)
+  assert.equal(records[0].studentName, student.name)
+  assert.equal(records[0].studentEmail, student.email)
   assert.equal(records[0].status, 'cancelled')
   assert.equal(event.registeredCount, 0)
+})
+
+test('student registrations remain in the server store after logout and a new login session', async (context) => {
+  const event = eventDocument({ capacity: 2 })
+  const records = []
+  const persistedUser = {
+    ...student,
+    passwordHash: await bcrypt.hash('test-password-123', 4),
+    emailVerified: true,
+  }
+  setup(context, {
+    event: atomicEventMethods(event),
+    registration: {
+      findOne: async (filter) => records.find((row) =>
+        row.event === filter.event && row.user === filter.user) || null,
+      create: async (values) => {
+        const row = {
+          ...values,
+          _id: 'registration-persistent',
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        }
+        records.push(row)
+        return row
+      },
+      find: (filter) => ({
+        populate: () => ({
+          sort: async () => records.filter((row) =>
+            row.user === filter.user && (!filter.status || row.status === filter.status)),
+        }),
+      }),
+    },
+    user: {
+      findById: async () => student,
+      findOne: (filter) => ({
+        select: async () => filter.email === persistedUser.email ? persistedUser : null,
+      }),
+    },
+  })
+  const baseUrl = await listen(context)
+
+  const register = await fetch(`${baseUrl}/api/registrations/${eventId}`, {
+    method: 'POST',
+    headers: { Cookie: cookieFor(student) },
+  })
+  const logout = await fetch(`${baseUrl}/api/auth/logout`, {
+    method: 'POST',
+    headers: { Cookie: cookieFor(student) },
+  })
+  const login = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: student.email,
+      password: 'test-password-123',
+      expectedRole: 'student',
+    }),
+  })
+  const sessionCookie = login.headers.get('set-cookie')?.split(';', 1)[0]
+  const registrations = await fetch(`${baseUrl}/api/registrations`, {
+    headers: { Cookie: sessionCookie },
+  })
+  const data = await registrations.json()
+
+  assert.equal(register.status, 201)
+  assert.equal(logout.status, 200)
+  assert.equal(login.status, 200)
+  assert.equal(registrations.status, 200)
+  assert.equal(data.registrations.length, 1)
+  assert.equal(data.registrations[0].studentName, student.name)
+  assert.equal(data.registrations[0].studentEmail, student.email)
+})
+
+test('admin accounts cannot use student registration endpoints', async (context) => {
+  setup(context, {
+    event: {},
+    registration: {
+      find: async () => { throw new Error('admin must not read student registrations') },
+      findOne: async () => { throw new Error('admin must not register as a student') },
+      findOneAndUpdate: async () => { throw new Error('admin must not cancel as a student') },
+    },
+    user: { findById: async (id) => id === admin._id ? admin : student },
+  })
+  const baseUrl = await listen(context)
+
+  const list = await fetch(`${baseUrl}/api/registrations`, {
+    headers: { Cookie: cookieFor(admin) },
+  })
+  const create = await fetch(`${baseUrl}/api/registrations/${eventId}`, {
+    method: 'POST',
+    headers: { Cookie: cookieFor(admin) },
+  })
+  const cancel = await fetch(`${baseUrl}/api/registrations/${eventId}`, {
+    method: 'DELETE',
+    headers: { Cookie: cookieFor(admin) },
+  })
+
+  assert.equal(list.status, 403)
+  assert.equal(create.status, 403)
+  assert.equal(cancel.status, 403)
 })
 
 test('registration rejects unpublished and past-deadline events', async (context) => {
@@ -183,9 +311,16 @@ test('registration rejects unpublished and past-deadline events', async (context
     method: 'POST',
     headers: { Cookie: cookieFor(student) },
   })
+  event.status = 'cancelled'
+  event.registrationDeadline = new Date('2030-01-01T10:00:00Z')
+  const cancelledEvent = await fetch(`${baseUrl}/api/registrations/${eventId}`, {
+    method: 'POST',
+    headers: { Cookie: cookieFor(student) },
+  })
 
   assert.equal(unpublished.status, 409)
   assert.equal(deadlinePassed.status, 409)
+  assert.equal(cancelledEvent.status, 409)
 })
 
 test('cancelled registration can be reactivated before the event starts', async (context) => {

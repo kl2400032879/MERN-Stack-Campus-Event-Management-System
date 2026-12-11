@@ -817,6 +817,24 @@
   color: #9b87be;
 }
 
+.event-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.event-card-feedback {
+  margin: 9px 0 0;
+  color: #276547;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.event-card-feedback-error {
+  color: #a23d45;
+}
+
 .event-link {
   margin-top: 18px;
   padding-top: 13px;

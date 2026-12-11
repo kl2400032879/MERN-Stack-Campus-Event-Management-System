@@ -284,8 +284,24 @@ test('public event search escapes regex characters and validates its length', as
 
 test('admin can list all events and view participant statistics; students are denied', async (context) => {
   const participants = [
-    { status: 'registered', user: { name: 'Student', email: 'student@example.edu' } },
-    { status: 'cancelled', user: { name: 'Another Student', email: 'another@example.edu' } },
+    {
+      _id: 'registration-1',
+      studentName: 'Student',
+      studentEmail: 'student@example.edu',
+      status: 'registered',
+      createdAt: new Date('2026-01-01T10:00:00Z'),
+      updatedAt: new Date('2026-01-01T10:00:00Z'),
+      user: { name: 'Student', email: 'student@example.edu' },
+    },
+    {
+      _id: 'registration-2',
+      studentName: 'Another Student',
+      studentEmail: 'another@example.edu',
+      status: 'cancelled',
+      createdAt: new Date('2026-01-02T10:00:00Z'),
+      updatedAt: new Date('2026-01-02T10:00:00Z'),
+      user: { name: 'Another Student', email: 'another@example.edu' },
+    },
   ]
   let adminFilter
   let participantFilter
@@ -309,10 +325,24 @@ test('admin can list all events and view participant statistics; students are de
 
   const manage = await fetch(`${baseUrl}/api/events/manage`, { headers: { Cookie: tokenFor(admin) } })
   const studentManage = await fetch(`${baseUrl}/api/events/manage`, { headers: { Cookie: tokenFor(student) } })
-  const participantList = await fetch(`${baseUrl}/api/events/${eventId}/participants`, {
+  const participantList = await fetch(
+    `${baseUrl}/api/events/${eventId}/participants?status=registered&search=student%40example.edu`,
+    {
+    headers: { Cookie: tokenFor(admin) },
+    },
+  )
+  const cancelledList = await fetch(
+    `${baseUrl}/api/events/${eventId}/participants?status=cancelled&search=another`,
+    { headers: { Cookie: tokenFor(admin) } },
+  )
+  const invalidFilter = await fetch(`${baseUrl}/api/events/${eventId}/participants?status=pending`, {
     headers: { Cookie: tokenFor(admin) },
   })
+  const studentParticipants = await fetch(`${baseUrl}/api/events/${eventId}/participants`, {
+    headers: { Cookie: tokenFor(student) },
+  })
   const data = await participantList.json()
+  const cancelledData = await cancelledList.json()
 
   assert.equal(manage.status, 200)
   assert.deepEqual(adminFilter, {})
@@ -321,7 +351,17 @@ test('admin can list all events and view participant statistics; students are de
   assert.equal(participantList.status, 200)
   assert.deepEqual(participantFilter, { event: eventId })
   assert.deepEqual(data.stats, { capacity: 50, registered: 1, cancelled: 1, remaining: 49 })
-  assert.equal(data.participants.length, 2)
+  assert.equal(data.participants.length, 1)
+  assert.equal(data.participants[0].studentName, 'Student')
+  assert.equal(data.participants[0].studentEmail, 'student@example.edu')
+  assert.equal(
+    new Date(data.participants[0].registeredAt).toISOString(),
+    participants[0].createdAt.toISOString(),
+  )
+  assert.equal(cancelledData.participants.length, 1)
+  assert.equal(cancelledData.participants[0].status, 'cancelled')
+  assert.equal(invalidFilter.status, 400)
+  assert.equal(studentParticipants.status, 403)
 })
 
 test('admin cannot lower capacity below registrations or delete while a registration races', async (context) => {

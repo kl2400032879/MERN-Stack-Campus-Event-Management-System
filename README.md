@@ -68,9 +68,9 @@ Create `server/.env` from `server/.env.example`, then replace the placeholders:
 | `CLIENT_ORIGIN` | No | Legacy alternate origin setting if `CLIENT_URL` is unset |
 | `AUTH_COOKIE_SAME_SITE` | No | `none` by default in production for cross-site hosting; use `lax` when both apps share a site |
 | `PORT` | No | API port; defaults to `5000` |
-| `ADMIN_NAME` | Seed only | Name for the explicitly seeded administrator |
-| `ADMIN_EMAIL` | Seed only | Email for the explicitly seeded administrator |
-| `ADMIN_PASSWORD` | Seed only | Strong seed password; set only when creating the admin |
+| `ADMIN_NAME` | Optional seed only | Administrator display name; defaults to `Campus Administrator` |
+| `ADMIN_EMAIL` | Required for manual seed | Administrator email |
+| `ADMIN_PASSWORD` | Required for manual seed | Strong password; never logged or committed |
 | `RESEND_API_KEY` | Student signup | Resend API key |
 | `RESEND_FROM` | Student signup | Sender authorized by Resend |
 
@@ -147,15 +147,18 @@ See [API_DOCUMENTATION.md](./API_DOCUMENTATION.md) for request and response
 shapes, and [PROJECT_AUDIT_REPORT.md](./PROJECT_AUDIT_REPORT.md) for the
 verified implementation and remaining external checks.
 
-To explicitly create the first administrator, set `ADMIN_NAME`, `ADMIN_EMAIL`,
-and a strong `ADMIN_PASSWORD` in `server/.env`, then run:
+To explicitly provision an administrator, set `ADMIN_EMAIL` and
+`ADMIN_PASSWORD` in `server/.env`. `ADMIN_NAME` is optional and defaults to
+`Campus Administrator`. Confirm `MONGODB_URI` points to the intended database,
+then run this command manually:
 
 ```sh
 npm run seed:admin --prefix server
 ```
 
-The seed command will not overwrite an existing account. Never commit
-`server/.env` or real credentials.
+The seed command is not part of startup or deployment. It is safe to rerun for
+an existing administrator and refuses to promote or replace an existing
+non-admin account. Never commit `server/.env` or real credentials.
 
 ## Events and administration
 
