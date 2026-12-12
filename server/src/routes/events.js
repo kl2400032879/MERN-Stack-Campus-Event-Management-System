@@ -135,6 +135,7 @@ const requireAdmin = [authenticate(), requireRole('admin')]
 
 eventsRouter.get('/', async (request, response) => {
   const filter = { status: 'published' }
+  const startAtFilter = { $gt: new Date() }
   if (request.query.category !== undefined) {
     if (typeof request.query.category !== 'string' || !request.query.category.trim()) {
       return response.status(400).json({ error: { message: 'category must be a non-empty string.' } })
@@ -155,9 +156,7 @@ eventsRouter.get('/', async (request, response) => {
     }
   }
 
-  let startAtFilter
   if (request.query.from !== undefined || request.query.to !== undefined) {
-    startAtFilter = {}
     for (const [parameter, operator] of [['from', '$gte'], ['to', '$lte']]) {
       if (request.query[parameter] === undefined) continue
       try {
@@ -169,8 +168,8 @@ eventsRouter.get('/', async (request, response) => {
     if (startAtFilter.$gte && startAtFilter.$lte && startAtFilter.$gte > startAtFilter.$lte) {
       return response.status(400).json({ error: { message: 'from cannot be after to.' } })
     }
-    filter.startAt = startAtFilter
   }
+  filter.startAt = startAtFilter
 
   const events = await Event.find(filter).sort({ startAt: 1 })
   return response.json({ events })

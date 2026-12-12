@@ -94,7 +94,7 @@ challenge hashes; normal user responses never include OTP records or hashes.
 
 | Method and path | Access | Request/behavior |
 | --- | --- | --- |
-| `GET /events` | Public | Optional `search`, `category`, `from`, and `to` query filters; published events only |
+| `GET /events` | Public | Upcoming published events only; optional `search`, `category`, `from`, and `to` query filters |
 | `GET /events/:eventId` | Public | Published event details |
 | `GET /events/manage` | Admin | All events |
 | `POST /events` | Admin | Creates an event; returns `201` |

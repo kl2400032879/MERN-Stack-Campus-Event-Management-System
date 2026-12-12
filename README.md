@@ -4,6 +4,13 @@ CampusConnect helps students discover campus events, register for activities,
 and connect with their campus community. Administrators can publish and manage
 events and review participant lists.
 
+## Problem being solved
+
+Campus event information can be scattered across announcements and channels,
+making it difficult for students to discover activities and for organizers to
+track attendance. CampusConnect brings event discovery, registration, and
+administrator event management into one application.
+
 ## Features
 
 - Responsive landing page and public event discovery.
@@ -31,7 +38,7 @@ server/
   src/middleware/   Authentication and role authorization
   src/models/       User, email OTP, event, and registration schemas
   src/routes/       Feature routes, validation, and controller handlers
-  src/scripts/      Admin seed command
+  src/scripts/      Admin provisioning and sample-event seed commands
   test/             HTTP, model, and seed tests
 ```
 
@@ -75,6 +82,7 @@ Create `server/.env` from `server/.env.example`, then replace the placeholders:
 | `GOOGLE_CLIENT_SECRET` | Student signup | Google OAuth 2.0 client secret |
 | `GOOGLE_REFRESH_TOKEN` | Student signup | OAuth refresh token with Gmail send permission |
 | `GMAIL_USER` | Student signup | Gmail mailbox authorized by the OAuth credentials |
+| `VITE_API_BASE_URL` | Client deployment | Public HTTPS backend API URL ending in `/api` |
 
 URL-encode reserved characters in the MongoDB password (for example, `@` as
 `%40`). Never commit `server/.env`, credentials, or production data.
@@ -165,8 +173,9 @@ non-admin account. Never commit `server/.env` or real credentials.
 
 ## Events and administration
 
-- `GET /api/events` lists published events and accepts `search`, `category`,
-  `from`, and `to` filters.
+- `GET /api/events` lists upcoming published events and accepts `search`,
+  `category`, `from`, and `to` filters. The same shared list is returned
+  regardless of which student is signed in.
 - `GET /api/events/:eventId` returns a published event.
 - `GET /api/events/manage` lists all events for administrators.
 - `POST /api/events`, `PATCH /api/events/:eventId`, and
@@ -182,6 +191,28 @@ New events default to draft and must be published before students can see them.
 Events with registration history cannot be deleted; change their status
 instead. Event capacity cannot be reduced below its current active
 registration count.
+
+### Seed sample campus events
+
+`GET /api/events` and Explore Events show only published events. To insert five
+upcoming sample events into the database selected by `MONGODB_URI`, configure
+that variable in `server/.env` and run:
+
+```sh
+npm run seed:events --prefix server
+```
+
+The script uses stable event IDs and insert-only upserts, so rerunning it does
+not add duplicates or overwrite existing events. It is a manual command and
+does not run automatically during server startup or deployment. Confirm that
+`MONGODB_URI` points to the intended database before running it.
+
+## Demo and screenshots
+
+The [deployed frontend](https://client-xi-six-84.vercel.app) is also listed in
+[PROJECT_URLS.md](./PROJECT_URLS.md). The backend production URL is unavailable,
+so the deployed site is not verified end-to-end with a live API. No screenshot
+assets are included in this repository.
 
 ## Database models and architecture
 
@@ -201,7 +232,7 @@ The request path is:
 
 ```text
 React pages
-  -> Axios (VITE_API_URL, withCredentials)
+  -> Axios (VITE_API_BASE_URL, withCredentials)
   -> Node.js + Express app (CORS, JSON parsing, cookies, centralized errors)
        -> feature routes and authentication/role middleware
             -> Mongoose models -> MongoDB Atlas
@@ -229,41 +260,45 @@ Run the backend tests and client checks from the repository root:
 
 ```sh
 npm test --prefix server
+node client/test/registrationCsv.test.js
 npm run lint --prefix client
 npm run build --prefix client
 ```
 
 The backend tests exercise validation, authentication/authorization, event
 management, registration deadlines, cancellation, duplicate registration,
-capacity compensation, and concurrent capacity reservations. API tests stub
-model operations and do not write to Atlas or a production database. Live
-database connectivity should be checked separately with the read-only health
-and public-event requests; automated test runs do not use the configured Atlas
-database. The backend tests stub model operations and do not write to Atlas or a
-production database. Run the commands above after changes; do not use automated
-tests against the configured production database.
+capacity compensation, event seeding, and concurrent capacity reservations.
+API tests stub model operations and do not write to Atlas or a production
+database. Run the commands above after changes; do not run automated tests
+against the configured production database. If Node cannot spawn test workers
+in a restricted environment, run backend test files directly and sequentially
+from `server/` with `node test/<file>.test.js`, and run the client CSV test with
+`node test/registrationCsv.test.js` from `client/`.
 
 ## Limitations and future work
 
 - Password reset is not implemented.
 - Admin seeding requires explicit local environment values and is not exposed
   through public signup.
-- Gmail API delivery, Atlas network access, and browser workflows must be checked
-  with the deployment-specific configuration.
+- Live Gmail API delivery, Atlas network access, and deployed browser workflows
+  have not been verified. The production backend URL is unavailable.
 - Consider adding automated browser end-to-end tests, IP-based rate limiting,
   and operational monitoring before production deployment.
 
-## AI-assisted development
+## Code0-assisted development and verification
 
-Work in this development history included:
+Code0 assisted with implementation and review in these areas:
 
-1. Breaking the CampusConnect full-stack scope into backend, client, and
-   verification phases while retaining the existing public routes.
-2. Implementing and testing MongoDB models, authentication, and server-side
-   role checks.
-3. Implementing event registration, capacity handling, admin event workflows,
-   client integration, and Gmail API email verification, then running the commands
-   listed above.
+| Task | Code0 assistance | Verification evidence and outcome |
+| --- | --- | --- |
+| OTP registration and email | Traced registration and implemented the existing Gmail API transport and safe diagnostics. | Mocked Gmail success, error, and configuration tests run with the backend suite. No live delivery or inbox receipt was verified. |
+| Student event registration | Assisted with authenticated registration, duplicate protection, cancellation, and race-safe capacity updates. | Backend tests cover duplicate requests, cancellations, capacity limits, and concurrent attempts with test doubles; no live Atlas writes were made. |
+| Admin event operations | Assisted with role-protected event management, participant filters, and CSV export. | Backend authorization and event-route tests plus client lint/build were run. No production admin account or deployment was tested. |
+| Explore Events seed data | Added stable IDs and insert-only upserts for five upcoming published events. | Seed tests verified insertion, an unchanged rerun, and disconnection after a write failure. The seed command was not run against production. |
+
+Verification evidence recorded for this assessment is limited to repository
+review and automated tests, lint, and build commands. No live database,
+email-delivery, or production API verification is claimed.
 
 ## Project walkthrough for an assessment
 
@@ -346,7 +381,7 @@ the event starts.
    `registeredCount < capacity`. Registration and cancellation use a transaction
    when supported, otherwise they compensate if the paired update fails.
 6. **Why is the API base URL configurable?**
-   `VITE_API_URL` lets the same frontend build target local development or a
+   `VITE_API_BASE_URL` lets the same frontend build target local development or a
    deployed API without hardcoding the server address in every request.
 7. **How does signup email verification work?**
    Express generates a short-lived code, stores only an HMAC hash and sends the

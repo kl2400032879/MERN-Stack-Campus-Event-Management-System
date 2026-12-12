@@ -40,16 +40,20 @@ production-ready.
 
 | Check | Result |
 | --- | --- |
-| Backend automated suite | Passed: 58 tests |
+| Backend automated suite | Passed: 60 tests when the nine test files were run directly and sequentially. `npm test --prefix server` could not start Node's test workers in this restricted environment (`spawn EPERM`). |
+| Client CSV tests | Passed: 2 tests when run directly with `node test/registrationCsv.test.js` from `client/`. |
 | OTP API tests | Passed with in-memory models and a mocked Gmail API |
 | Frontend ESLint | Passed |
 | Frontend Vite production build | Passed |
-| Registration page local browser smoke test | Rendered; mobile viewport showed no horizontal overflow |
+| Local browser workflow | Not verified in this assessment run |
 | Gmail API live email delivery | Not tested |
 
-The local browser's initial session lookup could not reach a backend because
-the API was not running. No live OTP endpoint was exercised in the browser.
-Automated tests do not establish actual MongoDB behavior or Gmail inbox receipt.
+Node's standard `npm test --prefix server` command failed before test execution
+because this environment denied worker-process creation (`spawn EPERM`). Running
+each backend test file directly and sequentially passed all 60 tests. The
+frontend lint and production build also passed. No live OTP endpoint was
+exercised in a browser. Automated tests do not establish actual MongoDB behavior
+or Gmail inbox receipt.
 
 ## External acceptance checks still required
 

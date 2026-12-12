@@ -15,6 +15,7 @@ import { eventsRouter, validateEventInput } from '../src/routes/events.js'
 const testSecret = 'test-secret-with-more-than-thirty-two-characters'
 const admin = { _id: '507f1f77bcf86cd799439012', name: 'Admin', email: 'admin@example.edu', role: 'admin' }
 const student = { _id: '507f1f77bcf86cd799439013', name: 'Student', email: 'student@example.edu', role: 'student' }
+const secondStudent = { _id: '507f1f77bcf86cd799439014', name: 'Second Student', email: 'second@example.edu', role: 'student' }
 const eventId = '507f1f77bcf86cd799439011'
 
 async function listen(context, targetApp = app) {
@@ -138,13 +139,79 @@ test('public event list only returns published events and applies validated filt
 
   assert.equal(response.status, 200)
   assert.equal((await response.json()).events.length, 1)
-  assert.deepEqual(filter, {
-    status: 'published',
-    category: 'Community',
-    startAt: { $gte: new Date('2027-01-01T00:00:00Z') },
-  })
+  assert.equal(filter.status, 'published')
+  assert.equal(filter.category, 'Community')
+  assert.ok(filter.startAt.$gt instanceof Date)
+  assert.equal(filter.startAt.$gte.getTime(), new Date('2027-01-01T00:00:00Z').getTime())
+  assert.equal(Object.hasOwn(filter, 'user'), false)
   assert.deepEqual(sort, { startAt: 1 })
   assert.equal(invalid.status, 400)
+})
+
+test('all student accounts receive the same upcoming published event list', async (context) => {
+  const upcoming = eventDocument({ startAt: new Date(Date.now() + 24 * 60 * 60 * 1000) })
+  const past = eventDocument({
+    _id: '507f1f77bcf86cd799439015',
+    title: 'Past event',
+    startAt: new Date('2020-01-01T10:00:00Z'),
+  })
+  const unpublished = eventDocument({
+    _id: '507f1f77bcf86cd799439016',
+    title: 'Draft event',
+    status: 'draft',
+  })
+  const events = [upcoming, past, unpublished]
+  const queries = []
+  setup(context, {
+    event: {
+      find: (query) => ({
+        sort: async () => {
+          queries.push(query)
+          return events.filter((event) => event.status === query.status
+            && event.startAt > query.startAt.$gt
+            && (!query.startAt.$gte || event.startAt >= query.startAt.$gte)
+            && (!query.startAt.$lte || event.startAt <= query.startAt.$lte))
+        },
+      }),
+    },
+  })
+  const baseUrl = await listen(context)
+
+  const [firstResponse, secondResponse] = await Promise.all([
+    fetch(`${baseUrl}/api/events`, { headers: { Cookie: tokenFor(student) } }),
+    fetch(`${baseUrl}/api/events`, { headers: { Cookie: tokenFor(secondStudent) } }),
+  ])
+  const firstBody = await firstResponse.json()
+  const secondBody = await secondResponse.json()
+
+  assert.equal(firstResponse.status, 200)
+  assert.equal(secondResponse.status, 200)
+  assert.deepEqual(firstBody, secondBody)
+  assert.deepEqual(firstBody.events.map((event) => event.title), ['Campus meetup'])
+  assert.equal(queries.length, 2)
+  for (const query of queries) {
+    assert.deepEqual(Object.keys(query).sort(), ['startAt', 'status'])
+    assert.equal(query.status, 'published')
+    assert.ok(query.startAt.$gt instanceof Date)
+  }
+})
+
+test('public event list returns an empty array and a safe server error', async (context) => {
+  setup(context, {
+    event: {
+      find: () => ({ sort: async () => [] }),
+    },
+  })
+  const baseUrl = await listen(context)
+
+  const empty = await fetch(`${baseUrl}/api/events`)
+  assert.equal(empty.status, 200)
+  assert.deepEqual(await empty.json(), { events: [] })
+
+  Event.find = () => { throw new Error('database details must not be exposed') }
+  const failed = await fetch(`${baseUrl}/api/events`)
+  assert.equal(failed.status, 500)
+  assert.deepEqual(await failed.json(), { error: { message: 'Internal server error' } })
 })
 
 test('event detail only exposes published events and validates ids', async (context) => {

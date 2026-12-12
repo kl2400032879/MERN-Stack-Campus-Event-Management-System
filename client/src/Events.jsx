@@ -79,6 +79,8 @@ export function EventCard({ event, registered = false, onRegistered }) {
       <div className="event-card-body">
         <span className="event-category">{event.category}</span>
         <h3>{event.title}</h3>
+        <p className="event-description">{event.description}</p>
+        {event.organizer && <p className="event-organizer">Organized by {event.organizer}</p>}
         <div className="event-details">
           <span><MapPin size={14} /> {event.location}</span>
           <span><Clock3 size={14} /> {eventDate(event.startAt, { hour: 'numeric', minute: '2-digit' })}</span>

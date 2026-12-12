@@ -799,6 +799,23 @@
   letter-spacing: -0.35px;
 }
 
+.event-description,
+.event-organizer {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.event-description {
+  margin: -5px 0 8px;
+}
+
+.event-organizer {
+  margin: 0 0 11px;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
 .event-details {
   display: flex;
   flex-wrap: wrap;
