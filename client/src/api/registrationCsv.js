@@ -8,11 +8,12 @@ function csvCell(value) {
 
 export function createParticipantsCsv(participants) {
   const rows = [
-    ['Student name', 'Student email', 'Status', 'Registration date'],
+    ['Student name', 'Student email', 'Status', 'Attendance', 'Registration date'],
     ...participants.map((participant) => [
       participant.studentName,
       participant.studentEmail,
       participant.status,
+      participant.attendance || 'unmarked',
       participant.registeredAt,
     ]),
   ]

@@ -53,6 +53,7 @@ export function AdminDashboardPage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [participantsLoading, setParticipantsLoading] = useState(false)
+  const [attendanceSavingId, setAttendanceSavingId] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -192,6 +193,29 @@ export function AdminDashboardPage() {
     })
   }
 
+  async function updateAttendance(registration, attendance) {
+    setAttendanceSavingId(registration.id)
+    setErrorMessage('')
+    setNotice('')
+    try {
+      const { data } = await apiClient.patch(
+        `/events/${selectedId}/participants/${registration.id}/attendance`,
+        { attendance },
+      )
+      setParticipants((current) => current && ({
+        ...current,
+        participants: current.participants.map((item) => item.id === registration.id
+          ? { ...item, attendance: data.participant.attendance }
+          : item),
+      }))
+      setNotice(`Attendance marked ${data.participant.attendance}.`)
+    } catch (error) {
+      setErrorMessage(getApiErrorMessage(error, 'Could not update attendance.'))
+    } finally {
+      setAttendanceSavingId('')
+    }
+  }
+
   function exportParticipants() {
     if (!participants?.participants.length) return
     const csv = createParticipantsCsv(participants.participants)
@@ -212,6 +236,9 @@ export function AdminDashboardPage() {
 
   const publishedCount = events.filter((event) => event.status === 'published').length
   const activeRegistrations = events.reduce((total, event) => total + event.registeredCount, 0)
+  const upcomingCount = events.filter((event) =>
+    event.status === 'published' && new Date(event.startAt) > new Date()).length
+  const completedCount = events.filter((event) => event.status === 'completed').length
 
   return (
     <section className="route-page admin-page">
@@ -232,6 +259,8 @@ export function AdminDashboardPage() {
           <article><CalendarDays size={19} /><span>All events</span><strong>{events.length}</strong></article>
           <article><ClipboardList size={19} /><span>Published</span><strong>{publishedCount}</strong></article>
           <article><UsersRound size={19} /><span>Active registrations</span><strong>{activeRegistrations}</strong></article>
+          <article><CalendarDays size={19} /><span>Upcoming events</span><strong>{upcomingCount}</strong></article>
+          <article><CalendarDays size={19} /><span>Completed events</span><strong>{completedCount}</strong></article>
         </div>
 
         <div className="admin-layout">
@@ -423,6 +452,25 @@ export function AdminDashboardPage() {
                       <span className={`registration-status registration-status-${registration.status}`}>
                         {registration.status}
                       </span>
+                      <div className="participant-attendance">
+                        <span>Attendance: {registration.attendance || 'unmarked'}</span>
+                        {registration.status === 'registered' && (
+                          <div className="participant-attendance-actions">
+                            {['present', 'absent'].map((attendance) => (
+                              <button
+                                key={attendance}
+                                type="button"
+                                className="button button-secondary button-small"
+                                aria-pressed={registration.attendance === attendance}
+                                disabled={attendanceSavingId === registration.id}
+                                onClick={() => updateAttendance(registration, attendance)}
+                              >
+                                Mark {attendance}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>

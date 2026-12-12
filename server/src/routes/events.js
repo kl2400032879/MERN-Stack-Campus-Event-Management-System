@@ -185,7 +185,11 @@ eventsRouter.get('/:eventId', async (request, response) => {
     return response.status(400).json({ error: { message: 'eventId must be a valid identifier.' } })
   }
 
-  const event = await Event.findOne({ _id: request.params.eventId, status: 'published' })
+  const event = await Event.findOne({
+    _id: request.params.eventId,
+    status: 'published',
+    startAt: { $gt: new Date() },
+  })
   if (!event) {
     return response.status(404).json({ error: { message: 'Event not found.' } })
   }
@@ -287,6 +291,28 @@ eventsRouter.delete('/:eventId', ...requireAdmin, async (request, response) => {
   return response.json({ message: 'Event deleted.' })
 })
 
+eventsRouter.patch('/:eventId/participants/:registrationId/attendance', ...requireAdmin, async (request, response) => {
+  const { eventId, registrationId } = request.params
+  if (!/^[\da-f]{24}$/i.test(eventId) || !/^[\da-f]{24}$/i.test(registrationId)) {
+    return response.status(400).json({ error: { message: 'Event and registration IDs must be valid identifiers.' } })
+  }
+  if (!isObject(request.body)
+    || Object.keys(request.body).length !== 1
+    || !['present', 'absent'].includes(request.body.attendance)) {
+    return response.status(400).json({ error: { message: 'attendance must be present or absent.' } })
+  }
+
+  const registration = await Registration.findOneAndUpdate(
+    { _id: registrationId, event: eventId, status: 'registered' },
+    { $set: { attendance: request.body.attendance } },
+    { new: true, runValidators: true },
+  )
+  if (!registration) {
+    return response.status(404).json({ error: { message: 'Active event registration not found.' } })
+  }
+  return response.json({ participant: { id: String(registration._id), attendance: registration.attendance } })
+})
+
 eventsRouter.get('/:eventId/participants', ...requireAdmin, async (request, response) => {
   if (!/^[\da-f]{24}$/i.test(request.params.eventId)) {
     return response.status(400).json({ error: { message: 'eventId must be a valid identifier.' } })
@@ -328,6 +354,7 @@ eventsRouter.get('/:eventId/participants', ...requireAdmin, async (request, resp
       studentName: registration.studentName || registration.user?.name || 'Unknown student',
       studentEmail: registration.studentEmail || registration.user?.email || '',
       status: registration.status,
+      attendance: registration.attendance || 'unmarked',
       registeredAt: registration.createdAt,
       updatedAt: registration.updatedAt,
     }))

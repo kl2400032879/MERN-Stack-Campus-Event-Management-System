@@ -126,6 +126,9 @@ test('registration schema stores student identity and uniquely indexes an event 
   await registration.validate()
   assert.equal(registration.studentName, 'Student Name')
   assert.equal(registration.studentEmail, 'student@example.edu')
+  assert.equal(registration.attendance, 'unmarked')
+  registration.attendance = 'late'
+  await assert.rejects(registration.validate(), /attendance/)
   assert.ok(Registration.schema.options.timestamps)
   assert.ok(Registration.schema.indexes().some(([index, options]) =>
     index.event === 1 && index.user === 1 && options.unique))

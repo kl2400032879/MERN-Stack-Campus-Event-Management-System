@@ -1,10 +1,29 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import apiClient from '../api/client.js'
+import { isExpiredSessionResponse } from './sessionErrors.js'
 import { SessionContext } from './session.js'
 
 export function SessionProvider({ children }) {
   const [user, setUser] = useState(null)
   const [status, setStatus] = useState('loading')
+
+  const invalidateSession = useCallback(() => {
+    setUser(null)
+    setStatus('anonymous')
+  }, [])
+
+  useEffect(() => {
+    const interceptorId = apiClient.interceptors.response.use(
+      (response) => response,
+      (error) => {
+        if (isExpiredSessionResponse(error)) {
+          invalidateSession()
+        }
+        return Promise.reject(error)
+      },
+    )
+    return () => apiClient.interceptors.response.eject(interceptorId)
+  }, [invalidateSession])
 
   useEffect(() => {
     let active = true

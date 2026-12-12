@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import bcrypt from 'bcryptjs'
 import cookieParser from 'cookie-parser'
 import express from 'express'
+import jwt from 'jsonwebtoken'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import test from 'node:test'
@@ -311,7 +312,18 @@ test('role middleware rejects a student on an admin-only route', async (context)
   const response = await fetch(`${baseUrl}/admin`, {
     headers: { Cookie: `campusconnect_session=${token}` },
   })
+  const expiredToken = jwt.sign(
+    { sub: user._id, role: user.role },
+    testSecret,
+    { algorithm: 'HS256', expiresIn: -1 },
+  )
+  const expiredResponse = await fetch(`${baseUrl}/admin`, {
+    headers: { Cookie: `campusconnect_session=${expiredToken}` },
+  })
 
   assert.equal(response.status, 403)
   assert.deepEqual(await response.json(), { error: { message: 'Access denied.' } })
+  assert.equal(expiredResponse.status, 401)
+  assert.match(expiredResponse.headers.get('set-cookie'), /Expires=Thu, 01 Jan 1970/i)
+  assert.deepEqual(await expiredResponse.json(), { error: { message: 'Invalid or expired session.' } })
 })

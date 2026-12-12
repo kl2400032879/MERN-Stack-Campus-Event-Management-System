@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import cookieParser from 'cookie-parser'
 import express from 'express'
+import jwt from 'jsonwebtoken'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import test from 'node:test'
@@ -215,19 +216,96 @@ test('public event list returns an empty array and a safe server error', async (
 })
 
 test('event detail only exposes published events and validates ids', async (context) => {
+  let currentEvent = eventDocument()
+  const detailQueries = []
   setup(context, {
     event: {
-      findOne: async (filter) => filter._id === eventId ? eventDocument() : null,
+      findOne: async (filter) => {
+        detailQueries.push(filter)
+        return filter._id === eventId
+          && filter.status === 'published'
+          && currentEvent.startAt > filter.startAt.$gt
+          ? currentEvent
+          : null
+      },
     },
   })
   const baseUrl = await listen(context)
 
   const valid = await fetch(`${baseUrl}/api/events/${eventId}`)
+  const expiredSession = await fetch(`${baseUrl}/api/events/${eventId}`, {
+    headers: {
+      Cookie: `campusconnect_session=${jwt.sign(
+        { sub: student._id, role: 'student' },
+        testSecret,
+        { algorithm: 'HS256', expiresIn: -1 },
+      )}`,
+    },
+  })
+  currentEvent = eventDocument({ startAt: new Date('2020-01-01T10:00:00Z') })
+  const past = await fetch(`${baseUrl}/api/events/${eventId}`)
   const invalid = await fetch(`${baseUrl}/api/events/nope`)
 
   assert.equal(valid.status, 200)
   assert.equal((await valid.json()).event.title, 'Campus meetup')
+  assert.equal(expiredSession.status, 200)
+  assert.equal((await expiredSession.json()).event.title, 'Campus meetup')
+  assert.equal(past.status, 404)
   assert.equal(invalid.status, 400)
+  assert.ok(detailQueries[0].startAt.$gt instanceof Date)
+})
+
+test('admin attendance updates are validated, scoped to an active registration, and role-protected', async (context) => {
+  const registrationId = '507f1f77bcf86cd799439017'
+  let registration = {
+    _id: registrationId,
+    event: eventId,
+    status: 'registered',
+    attendance: 'unmarked',
+  }
+  let updateFilter
+  setup(context, {
+    event: {},
+    registration: {
+      findOneAndUpdate: async (filter, update) => {
+        updateFilter = filter
+        if (registration.status !== 'registered' || filter.event !== eventId) return null
+        registration.attendance = update.$set.attendance
+        return registration
+      },
+    },
+    user: { findById: async (id) => id === admin._id ? admin : student },
+  })
+  const baseUrl = await listen(context)
+
+  const studentAttempt = await fetch(`${baseUrl}/api/events/${eventId}/participants/${registrationId}/attendance`, {
+    method: 'PATCH',
+    headers: { Cookie: tokenFor(student), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ attendance: 'present' }),
+  })
+  const invalid = await fetch(`${baseUrl}/api/events/${eventId}/participants/${registrationId}/attendance`, {
+    method: 'PATCH',
+    headers: { Cookie: tokenFor(admin), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ attendance: 'late' }),
+  })
+  const marked = await fetch(`${baseUrl}/api/events/${eventId}/participants/${registrationId}/attendance`, {
+    method: 'PATCH',
+    headers: { Cookie: tokenFor(admin), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ attendance: 'present' }),
+  })
+  const repeated = await fetch(`${baseUrl}/api/events/${eventId}/participants/${registrationId}/attendance`, {
+    method: 'PATCH',
+    headers: { Cookie: tokenFor(admin), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ attendance: 'present' }),
+  })
+
+  assert.equal(studentAttempt.status, 403)
+  assert.equal(invalid.status, 400)
+  assert.equal(marked.status, 200)
+  assert.equal(repeated.status, 200)
+  assert.deepEqual(await marked.json(), { participant: { id: registrationId, attendance: 'present' } })
+  assert.deepEqual(updateFilter, { _id: registrationId, event: eventId, status: 'registered' })
+  assert.equal(registration.attendance, 'present')
 })
 
 test('admin event write routes require an admin role and persist validated changes', async (context) => {
@@ -356,6 +434,7 @@ test('admin can list all events and view participant statistics; students are de
       studentName: 'Student',
       studentEmail: 'student@example.edu',
       status: 'registered',
+      attendance: 'present',
       createdAt: new Date('2026-01-01T10:00:00Z'),
       updatedAt: new Date('2026-01-01T10:00:00Z'),
       user: { name: 'Student', email: 'student@example.edu' },
@@ -365,6 +444,7 @@ test('admin can list all events and view participant statistics; students are de
       studentName: 'Another Student',
       studentEmail: 'another@example.edu',
       status: 'cancelled',
+      attendance: 'unmarked',
       createdAt: new Date('2026-01-02T10:00:00Z'),
       updatedAt: new Date('2026-01-02T10:00:00Z'),
       user: { name: 'Another Student', email: 'another@example.edu' },
@@ -421,6 +501,7 @@ test('admin can list all events and view participant statistics; students are de
   assert.equal(data.participants.length, 1)
   assert.equal(data.participants[0].studentName, 'Student')
   assert.equal(data.participants[0].studentEmail, 'student@example.edu')
+  assert.equal(data.participants[0].attendance, 'present')
   assert.equal(
     new Date(data.participants[0].registeredAt).toISOString(),
     participants[0].createdAt.toISOString(),

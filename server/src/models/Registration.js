@@ -30,6 +30,12 @@ const registrationSchema = new mongoose.Schema({
     default: 'registered',
     required: true,
   },
+  attendance: {
+    type: String,
+    enum: ['unmarked', 'present', 'absent'],
+    default: 'unmarked',
+    required: true,
+  },
 }, { timestamps: true })
 
 registrationSchema.index({ event: 1, user: 1 }, { unique: true })

@@ -1,5 +1,10 @@
-import { authCookieName, verifySessionToken } from '../config/auth.js'
+import { authCookieName, authCookieOptions, verifySessionToken } from '../config/auth.js'
 import { User } from '../models/User.js'
+
+function rejectSession(response) {
+  response.clearCookie(authCookieName, authCookieOptions())
+  return response.status(401).json({ error: { message: 'Invalid or expired session.' } })
+}
 
 export function authenticate(UserModel = User) {
   return async (request, response, next) => {
@@ -12,12 +17,12 @@ export function authenticate(UserModel = User) {
     try {
       payload = verifySessionToken(token)
     } catch {
-      return response.status(401).json({ error: { message: 'Invalid or expired session.' } })
+      return rejectSession(response)
     }
 
     const user = await UserModel.findById(payload.sub)
     if (!user) {
-      return response.status(401).json({ error: { message: 'Invalid or expired session.' } })
+      return rejectSession(response)
     }
 
     request.user = user

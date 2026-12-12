@@ -45,7 +45,7 @@
 
 .admin-summary {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 14px;
   margin-bottom: 20px;
 }
@@ -248,7 +248,7 @@
 
 .participant-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) auto minmax(170px, auto);
   align-items: center;
   gap: 12px;
   padding: 12px 0;
@@ -260,6 +260,28 @@
 .participant-row > span:nth-child(2) {
   overflow-wrap: anywhere;
   color: var(--muted);
+}
+
+.participant-attendance {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: capitalize;
+}
+
+.participant-attendance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.participant-attendance-actions [aria-pressed="true"] {
+  border-color: #b9a0d9;
+  color: #553680;
+  background: #f3edf9;
 }
 
 @media (max-width: 900px) {
@@ -309,5 +331,9 @@
   .participant-row > span:nth-child(3) {
     grid-column: 1 / -1;
     grid-row: 3;
+  }
+
+  .participant-attendance {
+    grid-column: 1 / -1;
   }
 }

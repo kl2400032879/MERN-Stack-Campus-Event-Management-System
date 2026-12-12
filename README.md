@@ -17,7 +17,8 @@ administrator event management into one application.
 - Student registration gated by a five-minute email OTP, login, profile
   management, and cookie-based sessions.
 - Student dashboards with event registrations and cancellation.
-- Admin-only event management, status changes, and participant statistics.
+- Admin-only event management, status changes, participant statistics/search,
+  CSV export, and attendance marking.
 - MongoDB persistence with event capacity and registration constraints.
 
 ## Stack
@@ -126,6 +127,9 @@ role. Sessions use a JWT in an `HttpOnly` cookie, marked `Secure` in
 production. `SameSite` is configured for the frontend/backend domain
 arrangement. The frontend sends credentialed requests. Admin-only API
 operations enforce the role on the server, not just in the client.
+Protected API responses with an invalid or expired session clear the client
+session and return the user to the appropriate sign-in flow; the server still
+verifies every JWT and database-backed role.
 
 Before registration, `POST /api/auth/send-otp` sends a cryptographically
 random six-digit code through the Gmail API using OAuth 2.0. The code is
@@ -176,12 +180,20 @@ non-admin account. Never commit `server/.env` or real credentials.
 - `GET /api/events` lists upcoming published events and accepts `search`,
   `category`, `from`, and `to` filters. The same shared list is returned
   regardless of which student is signed in.
-- `GET /api/events/:eventId` returns a published event.
+- `GET /api/events/:eventId` returns upcoming published event details without
+  requiring login; registration still requires a student session.
 - `GET /api/events/manage` lists all events for administrators.
 - `POST /api/events`, `PATCH /api/events/:eventId`, and
   `DELETE /api/events/:eventId` are administrator-only.
 - `GET /api/events/:eventId/participants` returns attendee details and
   capacity statistics for administrators.
+- `PATCH /api/events/:eventId/participants/:registrationId/attendance` lets an
+  administrator mark an active participant present or absent.
+
+The admin dashboard summarizes event and registration totals, upcoming
+published events, and completed events. Attendance is stored on the existing
+unique registration record, so repeated marks update that record rather than
+creating duplicate attendance entries.
 
 Event creation requires title, description, category, location/venue,
 `startAt`, registration deadline, and capacity. Organizer and image URL are
@@ -225,8 +237,8 @@ assets are included in this repository.
   organizer and HTTP(S) image URL, capacity, registered count, status, and
   timestamps.
 - **Registration:** references a user and event, has a registered/cancelled
-  status, and uses `createdAt` as its registration date. A unique compound
-  index on event and user prevents duplicate records.
+  status and attendance state, and uses `createdAt` as its registration date.
+  A unique compound index on event and user prevents duplicate records.
 
 The request path is:
 

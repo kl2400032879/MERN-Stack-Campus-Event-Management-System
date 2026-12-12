@@ -158,18 +158,31 @@ export function EventDetailsPage() {
 
   useEffect(() => {
     let active = true
-    Promise.all([
-      getEvent(eventId),
-      user?.role === 'student' ? listRegistrations() : Promise.resolve([]),
-    ])
-      .then(([eventData, registrations]) => {
+    getEvent(eventId)
+      .then((eventData) => {
         if (!active) return
         setEvent(eventData)
         setLoadedId(eventId)
-        setRegistered(registrations.some((registration) =>
-          registration.status === 'registered'
-          && String(registration.event?._id || registration.event) === eventId))
+        setErrorMessage('')
+        setMessage('')
+        setRegistered(false)
         setStatus('ready')
+
+        if (user?.role === 'student') {
+          listRegistrations()
+            .then((registrations) => {
+              if (active) {
+                setRegistered(registrations.some((registration) =>
+                  registration.status === 'registered'
+                  && String(registration.event?._id || registration.event) === eventId))
+              }
+            })
+            .catch((error) => {
+              if (!active) return
+              if (error.response?.status === 401) return
+              setErrorMessage(getApiErrorMessage(error, 'Your registration status could not be loaded.'))
+            })
+        }
       })
       .catch((error) => {
         if (active) {

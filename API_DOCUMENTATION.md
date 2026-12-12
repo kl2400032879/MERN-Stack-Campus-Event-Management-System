@@ -95,12 +95,13 @@ challenge hashes; normal user responses never include OTP records or hashes.
 | Method and path | Access | Request/behavior |
 | --- | --- | --- |
 | `GET /events` | Public | Upcoming published events only; optional `search`, `category`, `from`, and `to` query filters |
-| `GET /events/:eventId` | Public | Published event details |
+| `GET /events/:eventId` | Public | Upcoming published event details; no login is required to view |
 | `GET /events/manage` | Admin | All events |
 | `POST /events` | Admin | Creates an event; returns `201` |
 | `PATCH /events/:eventId` | Admin | Updates event fields |
 | `DELETE /events/:eventId` | Admin | Deletes only when registration history/capacity constraints allow |
 | `GET /events/:eventId/participants` | Admin | Event, participants, and capacity statistics; optional `search` and `status=all|registered|cancelled` filters |
+| `PATCH /events/:eventId/participants/:registrationId/attendance` | Admin | Sets an active registration's attendance to `present` or `absent` |
 
 Event creation requires title, description, category, location, `startAt`,
 `registrationDeadline`, and positive integer `capacity`. Dates must include a
@@ -116,9 +117,10 @@ timezone. New events default to draft.
 
 Registrations reference the authenticated `User` and selected `Event`, snapshot
 the student's name and email at registration time, and use Mongoose timestamps
-for the registration date. A unique `{ event, user }` index prevents duplicate
-records. The event's registered count is reserved atomically and is released on
-cancellation.
+for the registration date. Each registration has one attendance state
+(`unmarked`, `present`, or `absent`), so repeat marks update the same record. A
+unique `{ event, user }` index prevents duplicate registrations. The event's
+registered count is reserved atomically and is released on cancellation.
 
 The API does **not** implement `GET /registrations/my`,
 `GET /registrations/event/:eventId`, `POST /registrations` without an event ID,
